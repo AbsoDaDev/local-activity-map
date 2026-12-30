@@ -86,9 +86,10 @@ test('ticket prices win over door prices and read cleanly', () => {
   const price = (extra) => toSkiddleEvent({ id: 1, EventCode: 'CLUB', ...extra }).price.label;
   assert.equal(price({ ticketpricing: { minPrice: 12.5, maxPrice: 12.5 }, entryprice: '£20.00' }), '£12.50');
   assert.equal(price({ entryprice: '£18.00' }), '£18');
-  assert.equal(price({ entryprice: '£0.00' }), 'Free');
+  assert.equal(price({ entryprice: '£0.00' }), 'Price not listed');
   assert.equal(price({ ticketpricing: { minPrice: '10.00', maxPrice: '25.00' } }), '£10 to £25');
-  assert.equal(price({ ticketpricing: { minPrice: 0, maxPrice: 0 }, entryprice: '' }), 'Free');
+  assert.equal(price({ ticketpricing: { minPrice: 0, maxPrice: 0 }, entryprice: '' }), 'Price not listed');
+  assert.equal(price({ ticketpricing: { minPrice: 0, maxPrice: 0 }, entryprice: 'Free entry' }), 'Free');
   assert.equal(price({ ticketpricing: { minPrice: null, maxPrice: null } }), 'about £20');
   assert.equal(price({}), 'about £20');
 });

@@ -235,13 +235,15 @@ const SKIDDLE_CATEGORIES = {
 };
 
 // Advance ticket prices first, then the price on the door, then a typical one.
+// Skiddle sends 0 for some events that do cost money, so 0 alone never means free.
 function skiddlePrice({ ticketpricing, entryprice }, category) {
   const pounds = (value) => (value ? `£${value.toFixed(2).replace('.00', '')}` : 'Free');
   const [min, max] = [ticketpricing?.minPrice, ticketpricing?.maxPrice].map((value) => (value == null || value === '' ? NaN : Number(value)));
   if (min >= 0 && (min || max)) return { gbp: min, label: max > min ? `${pounds(min)} to ${pounds(max)}` : pounds(min) };
   const door = /\d+(?:\.\d+)?/.exec(entryprice ?? '')?.[0];
-  if (door != null) return { gbp: Number(door), label: pounds(Number(door)) };
-  return min === 0 ? { gbp: 0, label: 'Free' } : typicalPrice(category);
+  if (Number(door)) return { gbp: Number(door), label: pounds(Number(door)) };
+  if (/free/i.test(entryprice ?? '')) return { gbp: 0, label: 'Free' };
+  return min === 0 || door != null ? { gbp: null, label: 'Price not listed' } : typicalPrice(category);
 }
 
 export function toSkiddleEvent(event) {
