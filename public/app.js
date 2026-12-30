@@ -146,7 +146,7 @@ async function makePlan() {
     if (signal.aborted) return;
     const context = {
       items: [...state.places.items, ...events.items.filter((item) => item.date === date && item.time)],
-      date, budget, centre: area, picked: new Set(state.picked), isOpen: makeIsOpen(area), random: Math.random,
+      date, budget, centre: area, picked: new Set(state.picked), kids: $('kids').checked, isOpen: makeIsOpen(area), random: Math.random,
     };
     const note = events.error ? 'Events could not be checked, so none are included.' : events.needsKey ? 'Live events are left out until an events key is added.' : '';
     state.plan = { ...buildPlan(context, { from: $('from').value, until: $('ends').checked ? $('until').value : '' }), context, rejected: new Set(), note };
@@ -349,7 +349,7 @@ function renderRoute(stops) {
 function planStatus({ stops, missing, context, note }) {
   const left = missing.length ? ` Nothing open fits your budget and choices for: ${missing.join(', ').toLowerCase()}.` : '';
   if (!stops.length) return left.trim() || 'Nothing fits between those times. Pick a longer stretch, a later day or more things to do.';
-  return `About £${Math.round(planCost(stops))} of your £${context.budget} each, not counting travel.${left} ${note}`.trim();
+  return `About £${Math.round(planCost(stops))} of your £${context.budget} each, not counting travel.${context.kids ? ' Check age limits before you book.' : ''}${left} ${note}`.trim();
 }
 
 function sorted(items) {
@@ -456,7 +456,7 @@ function render() {
   $('openat').hidden = state.view !== 'places' || $('open').value !== 'at';
   $('sort').options[0].text = state.view === 'events' ? 'Limited-time first' : 'Nearest first';
   $('sort').options[1].hidden = state.view !== 'events';
-  renderFilters(planning ? Object.entries(WANTS) : categoryChoices(current.items));
+  renderFilters(planning ? Object.entries(WANTS).filter(([want]) => want !== 'Nightlife' || !$('kids').checked) : categoryChoices(current.items));
   if (planning) {
     const stops = state.plan?.stops ?? [];
     renderList([]);
@@ -506,6 +506,10 @@ $('planner').onsubmit = (event) => {
 for (const id of ['date', 'from', 'until', 'budget']) $(id).onchange = makePlan;
 $('ends').onchange = () => {
   $('until').disabled = !$('ends').checked;
+  makePlan();
+};
+$('kids').onchange = () => {
+  for (const category of WANTS.Nightlife) state.picked.delete(category); // not offered with kids
   makePlan();
 };
 $('until').disabled = !$('ends').checked; // browsers can restore a tick after a reload

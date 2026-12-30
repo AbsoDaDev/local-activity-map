@@ -98,3 +98,27 @@ test('only plans what was asked for, and does not report the rest as missing', (
     if (want === 'Food') assert.deepEqual([labels({ stops }), missing], [['Lunch', 'Dinner'], []]);
   }
 });
+
+test('with kids there are only family events and no nightlife, and without them no children\'s shows', () => {
+  const show = (name, category = 'Arts & Theatre', time = '10:30') => place(category, 5, { name, time, date: '2027-01-02' });
+  const names = (item, kids) => buildPlan(context([item], 50, { kids }), ALL_DAY, before).stops.map((stop) => stop.item.name);
+  for (const [item, normal, family] of [
+    [show("Peppa Pig's Big Family Show!"), 0, 1],
+    [show('Skate Session', 'Family'), 0, 1],
+    [show('Dick Whittington And His Cat - Family Tickets'), 0, 1],
+    [show('Dick Whittington And His Cat - Adult Tickets'), 1, 0],
+    [show('Disney’s The Lion King'), 1, 1],
+    [show('Magic Mike Live'), 1, 0],
+    [show('Cinderella: Buttons Undone!'), 1, 0],
+    [show('Stand up', 'Comedy'), 1, 0],
+    [show('History In The Making', 'Exhibitions'), 1, 1],
+    [show('Kids In America 80s Party', 'Clubs', '23:00'), 1, 0],
+    [show("Sounds Familiar Music Quiz", 'Clubs', '23:00'), 1, 0],
+  ]) assert.deepEqual([names(item, false).length, names(item, true).length], [normal, family], item.name);
+
+  const items = [...everything(), place('Stage & screen', 5, { kind: 'cinema' })];
+  const { stops, missing } = buildPlan(context(items, 500, { kids: true }), ALL_DAY, before);
+  assert.deepEqual(labels({ stops }), ['Morning', 'Lunch', 'Afternoon', 'Dinner', 'Evening']);
+  assert.equal(stops.at(-1).item.kind, 'cinema');
+  assert.deepEqual(missing, []);
+});

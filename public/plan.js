@@ -9,7 +9,7 @@ const SLOTS = [
   { label: 'Afternoon', from: 855, latest: 960, minutes: 135, least: 60, categories: [EVENTS, 'Attractions', 'Museums & art', 'Sport & games', 'Markets'] },
   { label: 'Dinner', from: 1050, latest: 1200, minutes: 75, least: 45, categories: ['Food'] },
   { label: 'Evening', from: 1170, latest: 1260, minutes: 150, least: 75, early: 45, categories: [EVENTS, 'Stage & screen', 'Live venues', 'Sport & games'] },
-  { label: 'Late', from: 1350, latest: 1500, minutes: 90, least: 45, categories: [EVENTS, 'Clubs', 'Bars & pubs'] },
+  { label: 'Late', from: 1350, latest: 1500, minutes: 90, least: 45, adults: true, categories: [EVENTS, 'Clubs', 'Bars & pubs'] },
 ];
 const GAP = 30; // minutes between stops, also how late an event may start
 const DAY = 1440;
@@ -29,6 +29,27 @@ const EVENT_FILTER = {
 };
 // These only make sense with a specific event on.
 const NEEDS_EVENT = ['stadium', 'events_venue'];
+
+// Sellers rarely say who a show is for, so these go by its name. Expect to add to them.
+const FOR_ADULTS = /\badults?\b|\b18 ?\+|over[- ]18s?|naughty|undone|x-rated|uncensored|burlesque|boozy|casino|vegas/i;
+const FOR_CHILDREN = /peppa pig|bluey|paw patrol|hey duggee|cocomelon|baby shark|teletubbies|in the night garden|gruffalo|stick man|room on the broom|smartest giant|the snowman|tiger who came to tea|hungry caterpillar|dear zoo|monkey puzzle|supertato|animals come to|\bkids\b|children['’]?s|for children|toddlers?|baby (sensory|rave|disco)|family (show|fun|tickets?|concert|day|jam|disco|workshop)/i;
+const FOR_FAMILIES = /disney|lion king|paddington|matilda|nutcracker|\bpanto|cinderella|dick whittington|aladdin|snow white|sleeping beauty|beanstalk|peter pan|beauty and the beast|\bfrozen\b|harry potter|^wicked\b|mary poppins|^oliver!|totoro|starlight express|charlie and the chocolate|wizard of oz|puss in boots|goldilocks|circus|on ice\b|\bfamily\b|\bfamilies\b/i;
+const FAMILY_KINDS = ['zoo', 'aquarium', 'theme_park', 'museum', 'bowling_alley', 'amusement_arcade', 'ice_rink'];
+const NIGHTLIFE = WANTS.Nightlife;
+
+const forChildren = ({ name, category }) => !NIGHTLIFE.includes(category) && !FOR_ADULTS.test(name)
+  && (category === 'Family' || FOR_CHILDREN.test(name));
+const forFamilies = (item) => forChildren(item)
+  || (!FOR_ADULTS.test(item.name) && (item.time ? FOR_FAMILIES.test(item.name) : FAMILY_KINDS.includes(item.kind)));
+
+// With children, only events known to suit them count. Without, shows made for young children are left out.
+function suitsGroup(item, kids) {
+  if (!kids) return item.time == null || !forChildren(item);
+  if (NIGHTLIFE.includes(item.category) || FOR_ADULTS.test(item.name)) return false;
+  if (item.time != null) return forFamilies(item) || item.category === 'Exhibitions';
+  // A theatre or music venue on its own says nothing about what is on.
+  return item.category !== 'Live venues' && (item.category !== 'Stage & screen' || item.kind === 'cinema');
+}
 
 export function metresBetween(a, b) {
   const rad = Math.PI / 180;
@@ -53,13 +74,14 @@ function timing(item, slot, date) {
 const wants = (slot, picked) => !picked.size || slot.categories.some((category) => picked.has(category));
 
 // Fits the parts of the day into the chosen hours. An end at or before the start means the next day, and no end means as late as it goes.
-function schedule({ from, until }, { date, picked }, now) {
+function schedule({ from, until }, { date, picked, kids }, now) {
   const today = (now - at(date, 0)) / 60_000;
   const first = Math.max(minutesOf(from), Math.ceil(today / 15) * 15);
   const end = until ? minutesOf(until) + (minutesOf(until) <= minutesOf(from) ? DAY : 0) : Infinity;
   const slots = [];
   let free = first;
   for (const slot of SLOTS) {
+    if (kids && slot.adults) continue;
     if (!wants(slot, picked) && !slot.categories.includes(EVENTS)) continue;
     const start = Math.max(slot.from, slots.length ? free + GAP : free);
     const minutes = Math.min(slot.minutes, end - start);
@@ -70,8 +92,8 @@ function schedule({ from, until }, { date, picked }, now) {
   return slots;
 }
 
-function suits(item, slot, picked) {
-  if (item.price.gbp == null || item.lat == null) return false;
+function suits(item, slot, { picked, kids }) {
+  if (item.price.gbp == null || item.lat == null || !suitsGroup(item, kids)) return false;
   if (item.time != null) {
     const start = minutesOf(item.time);
     return slot.categories.includes(EVENTS) && start >= slot.earliest && start <= slot.start + GAP && start + slot.minutes <= slot.end
@@ -84,26 +106,28 @@ function suits(item, slot, picked) {
     && (item.category !== 'Attractions' || item.notable);
 }
 
-// Lower is better: limited-time or live, close, well known, confirmed open, different from the other stops.
-function score(item, from, others, random) {
+// Lower is better: limited-time or live, close, well known, confirmed open, different from the other stops,
+// and made for families when children are coming.
+function score(item, from, others, { random, kids }) {
   return metresBetween(from, item) / 800
     + (item.notable || item.time ? 0 : 1)
     + (item.hours || item.time ? 0 : 1)
     + (others.some(({ category }) => category === item.category) && item.category !== 'Food' ? 1.5 : 0)
     - (item.time ? 3 : 0)
     - (item.limited ? 2 : 0)
+    - (kids && forFamilies(item) ? 2 : 0)
     + random() * 2;
 }
 
-// context: { items, date, budget, centre, picked, isOpen(item, from, to) => true | false | null, random }
+// context: { items, date, budget, centre, picked, kids, isOpen(item, from, to) => true | false | null, random }
 function choose(slot, stops, allowance, context, excluded = new Set()) {
-  const { centre, date, isOpen, random } = context;
+  const { centre, date, isOpen } = context;
   const others = stops.map(({ item }) => item);
   const before = stops.filter((stop) => stop.slot.start < slot.start).at(-1);
   const ranked = context.items
-    .filter((item) => suits(item, slot, context.picked) && item.price.gbp <= allowance
+    .filter((item) => suits(item, slot, context) && item.price.gbp <= allowance
       && !excluded.has(item.id) && !others.some(({ name }) => name === item.name))
-    .map((item) => [score(item, before?.item ?? centre, others, random), item])
+    .map((item) => [score(item, before?.item ?? centre, others, context), item])
     .sort((a, b) => a[0] - b[0]);
   for (const [, item] of ranked) {
     const { arrive, leave } = timing(item, slot, date);
@@ -113,9 +137,10 @@ function choose(slot, stops, allowance, context, excluded = new Set()) {
   return null;
 }
 
-function cheapest(slot, { items, picked, date, isOpen }) {
+function cheapest(slot, context) {
+  const { items, date, isOpen } = context;
   const { arrive, leave } = timing({}, slot, date);
-  return items.filter((item) => suits(item, slot, picked))
+  return items.filter((item) => suits(item, slot, context))
     .sort((a, b) => a.price.gbp - b.price.gbp)
     .find((item) => item.time || isOpen(item, arrive, leave) !== false)?.price.gbp;
 }

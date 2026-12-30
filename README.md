@@ -9,9 +9,9 @@ This is a personal, non-commercial project in development.
 - **Places:** clubs, bars, live venues, theatres, museums, attractions, food and markets, sorted by distance or price.
 - **Events:** gigs, club nights, festivals and exhibitions, with limited-time ones first and links to the seller for tickets.
 - **Volunteer:** nearby charities and community groups, and links to sites with current openings.
-- **Plan my day:** a timed route that fits your budget, opening hours and walking distance.
+- **Plan my day:** a timed route that fits your budget, opening hours and walking distance. "With kids" picks family things by event name, so it can miss some.
 
-Events need an API key and have not been tested with live listings yet. Everything else works without one.
+Events need an API key. Everything else works without one.
 
 ## Run it
 
