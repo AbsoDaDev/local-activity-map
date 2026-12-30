@@ -30,6 +30,8 @@ Free sites sleep after 15 quiet minutes and take about a minute to wake.
 
 ## Data
 
+- Postcodes: [Postcodes.io](https://postcodes.io). Contains Ordnance Survey data © Crown copyright and database right,
+  Royal Mail data © Royal Mail copyright and database right, and National Statistics data © Crown copyright and database right.
 - Places and place search: [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through [Photon](https://photon.komoot.io/) and the
   Overpass service run by [Private.coffee](https://overpass.private.coffee/).
 - Events: Ticketmaster and Skiddle.

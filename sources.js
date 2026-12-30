@@ -54,6 +54,7 @@ const exchangeRates = createCache({ max: 1, ttlMs: 12 * 60 * MINUTE });
 
 // Photon is free to use in projects that are fair with it.
 const lookupQueue = createQueue({ atOnce: 1, gapMs: 1100, maxWaiting: 10 });
+const postcodeQueue = createQueue({ atOnce: 2, gapMs: 100, maxWaiting: 30 });
 const placesQueue = createQueue({ atOnce: 2, maxWaiting: 10 });
 const eventsQueue = createQueue({ atOnce: 4, maxWaiting: 30 });
 
@@ -68,7 +69,7 @@ async function getJson(name, url, options = {}) {
   }
   if ([429, 503, 504].includes(res.status)) throw new BusySourceError(`${name} is busy. Wait a minute and try again.`);
   if (res.status === 401) throw new SourceError(`${name} rejected the API key. Check .env and restart.`);
-  if (!res.ok) throw new SourceError(`${name} returned an error (${res.status}).`);
+  if (!res.ok) throw Object.assign(new SourceError(`${name} returned an error (${res.status}).`), { status: res.status });
   try {
     return await res.json();
   } catch {
@@ -132,13 +133,46 @@ export function toLocation({ geometry, properties: p }) {
   return { name, lat, lon, address: { country_code: p.countrycode?.toLowerCase(), state: p.state } };
 }
 
+// Accepts full postcodes and districts, with or without the space: "NW1 5DP", "nw15dp", "NW1".
+export function readPostcode(query) {
+  const text = query.replace(/,?\s*london$/i, '').replace(/\s+/g, '').toUpperCase();
+  const [, district, rest] = text.match(/^([A-Z]{1,2}\d[A-Z\d]?)(\d[A-Z]{2})?$/) ?? [];
+  return district ? { district, full: rest ? `${district} ${rest}` : null } : null;
+}
+
+export function postcodeLocation(result) {
+  const [country] = [result.country].flat();
+  // A district can cover several councils, so only a full postcode names one.
+  return {
+    name: [result.postcode ?? result.outcode, result.postcode && result.admin_district, country].filter(Boolean).join(', '),
+    lat: result.latitude, lon: result.longitude, address: { country_code: 'gb', state: country },
+  };
+}
+
+async function findPostcode({ district, full }) {
+  // Central districts such as W1 and EC1 only exist with a letter, so try a central one.
+  // W1A is mostly mailing addresses, so W1 uses W1B, beside Oxford Circus.
+  const paths = full ? [`postcodes/${encodeURIComponent(full)}`] : [`outcodes/${district}`, `outcodes/${district}${district === 'W1' ? 'B' : 'A'}`];
+  for (const path of paths) {
+    try {
+      const { result } = await getJson('Postcode search', `https://api.postcodes.io/${path}`);
+      if (result?.latitude != null) return postcodeLocation(result);
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
+  return null;
+}
+
 export async function findLocation(query) {
+  const postcode = readPostcode(query);
+  if (postcode) return locations(`postcode ${postcode.full ?? postcode.district}`, () => postcodeQueue(() => findPostcode(postcode)));
   const saved = savedLocation(await loadSavedPlaces(), query);
   if (saved) return saved;
   return locations(query.toLowerCase(), () => lookupQueue(async () => {
     const params = new URLSearchParams({ q: query, limit: '1', lang: 'en' });
     const { features } = await getJson('Place search', `https://photon.komoot.io/api/?${params}`).catch(() => {
-      throw new SourceError('AbsoExplore covers London for now. Try an area or station, like Camden Town.');
+      throw new SourceError('AbsoExplore covers London for now. Try an area, station or postcode, like Camden Town or NW1.');
     });
     return features?.length ? toLocation(features[0]) : null;
   }));

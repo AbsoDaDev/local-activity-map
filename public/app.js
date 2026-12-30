@@ -31,7 +31,7 @@ const requests = {};
 const map = L.map('map', { preferCanvas: true }).setView([51.507, -0.128], 13);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, <a href="https://postcodes.io/docs/licences">postcode data</a> &copy; Crown, Royal Mail and ONS',
 }).addTo(map);
 const boundary = L.circle([0, 0], { radius: 0, color: '#1d1117', weight: 2, fill: false, interactive: false }).addTo(map);
 const markers = L.layerGroup().addTo(map);

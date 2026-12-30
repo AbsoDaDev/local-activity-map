@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { joinRepeats, joinRuns, loadSavedPlaces, mergeEvents, placesWithin, runsBetween, savedLocation, toEvent, toLocation, toPlace, toSkiddleEvent, webUrl } from './sources.js';
+import { joinRepeats, joinRuns, loadSavedPlaces, mergeEvents, placesWithin, postcodeLocation, readPostcode, runsBetween, savedLocation, toEvent, toLocation, toPlace, toSkiddleEvent, webUrl } from './sources.js';
 
 test('places use the centre of mapped buildings and drop unusable entries', () => {
   const place = toPlace({ type: 'way', id: 1, center: { lat: 51, lon: 0 }, tags: { name: 'X', amenity: 'nightclub' } });
@@ -118,4 +118,19 @@ test('London searches use saved areas and leave other cities alone', async () =>
 test('place search results become a readable name', () => {
   const place = toLocation({ geometry: { coordinates: [-2.2, 53.4] }, properties: { name: 'Manchester', state: 'England', country: 'United Kingdom', countrycode: 'GB' } });
   assert.deepEqual(place, { name: 'Manchester, England, United Kingdom', lat: 53.4, lon: -2.2, address: { country_code: 'gb', state: 'England' } });
+});
+
+test('postcodes are recognised however they are typed', () => {
+  for (const query of ['NW15DP', 'nw1 5dp', ' NW1  5DP ', 'NW1 5DP, London']) {
+    assert.deepEqual(readPostcode(query), { district: 'NW1', full: 'NW1 5DP' }, query);
+  }
+  assert.equal(readPostcode('sw1a1aa').full, 'SW1A 1AA');
+  assert.deepEqual(readPostcode('E17'), { district: 'E17', full: null });
+  for (const query of ['Soho', 'London', '10 Downing Street', 'NW1 5D']) assert.equal(readPostcode(query), null, query);
+});
+
+test('postcode results become a readable name', () => {
+  assert.deepEqual(postcodeLocation({ postcode: 'NW1 5DP', latitude: 51.5, longitude: -0.1, admin_district: 'Westminster', country: 'England' }),
+    { name: 'NW1 5DP, Westminster, England', lat: 51.5, lon: -0.1, address: { country_code: 'gb', state: 'England' } });
+  assert.equal(postcodeLocation({ outcode: 'NW1', latitude: 1, longitude: 1, admin_district: ['Camden', 'Westminster'], country: ['England'] }).name, 'NW1, England');
 });
