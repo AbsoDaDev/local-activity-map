@@ -149,7 +149,7 @@ async function makePlan() {
       date, budget, centre: area, picked: new Set(state.picked), isOpen: makeIsOpen(area), random: Math.random,
     };
     const note = events.error ? 'Events could not be checked, so none are included.' : events.needsKey ? 'Live events are left out until an events key is added.' : '';
-    state.plan = { ...buildPlan(context, { from: $('from').value, until: $('until').value }), context, rejected: new Set(), note };
+    state.plan = { ...buildPlan(context, { from: $('from').value, until: $('ends').checked ? $('until').value : '' }), context, rejected: new Set(), note };
   } catch (error) {
     if (signal.aborted) return;
     state.plan = { stops: [], missing: [], error: error.message };
@@ -504,6 +504,11 @@ $('planner').onsubmit = (event) => {
   makePlan();
 };
 for (const id of ['date', 'from', 'until', 'budget']) $(id).onchange = makePlan;
+$('ends').onchange = () => {
+  $('until').disabled = !$('ends').checked;
+  makePlan();
+};
+$('until').disabled = !$('ends').checked; // browsers can restore a tick after a reload
 const tomorrow = new Date();
 $('date').min = localDate(tomorrow);
 tomorrow.setDate(tomorrow.getDate() + 1);

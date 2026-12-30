@@ -18,6 +18,9 @@ form [type=submit]{background:var(--sun)}
 #planner{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
 #planner label{font-size:14px;color:var(--soft)}
 #planner input,#planner select{width:100%;display:block;font-size:16px}
+#planner .tick{display:flex;align-items:center;gap:6px;cursor:pointer}
+#planner .tick input{width:18px;height:18px;min-height:0;margin:0;accent-color:var(--main)}
+#planner input:disabled{opacity:.45}
 #planner button{grid-column:1/-1}
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr)}
 #panel{overflow-y:auto;padding:16px 20px}
