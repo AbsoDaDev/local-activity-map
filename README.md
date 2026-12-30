@@ -30,12 +30,12 @@ Free sites sleep after 15 quiet minutes and take about a minute to wake.
 
 ## Data
 
-- Places and place search: [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through Nominatim and the
+- Places and place search: [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through [Photon](https://photon.komoot.io/) and the
   Overpass service run by [Private.coffee](https://overpass.private.coffee/).
 - Events: Ticketmaster and Skiddle.
 - Exchange rates: Frankfurter.
 
-Places within 25 km of central London are saved in `data/london.json.gz`, so they load without a live service.
+Places and area names within 25 km of central London are saved in `data/london.json.gz`, so they load without a live service.
 Run `npm run update-places` every few months to refresh them. That file is OpenStreetMap data under the
 [ODbL](https://opendatacommons.org/licenses/odbl/).
 

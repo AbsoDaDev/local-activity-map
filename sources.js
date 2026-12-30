@@ -52,7 +52,7 @@ const places = createCache({ max: 20, ttlMs: 6 * 60 * MINUTE }); // several mega
 const events = createCache({ max: 60, ttlMs: 30 * MINUTE });
 const exchangeRates = createCache({ max: 1, ttlMs: 12 * 60 * MINUTE });
 
-// Nominatim's rules allow at most one request per second.
+// Photon is free to use in projects that are fair with it.
 const lookupQueue = createQueue({ atOnce: 1, gapMs: 1100, maxWaiting: 10 });
 const placesQueue = createQueue({ atOnce: 2, maxWaiting: 10 });
 const eventsQueue = createQueue({ atOnce: 4, maxWaiting: 30 });
@@ -110,13 +110,35 @@ function eventPrice(event, category, rates) {
   };
 }
 
-export function findLocation(query) {
+// "Kings Cross, London" and "king's cross station" both become "kings cross".
+const plainName = (text) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’.]/g, '')
+  .replace(/,.*$/, '').replace(/\s+station$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Areas are saved with the most important first, so the first match is the best one.
+export function savedLocation({ areas }, query) {
+  const place = query.split(',').slice(1).join(',').trim();
+  if (place && !/^(greater )?london\b/i.test(place)) return null;
+  const area = areas.find(({ name }) => plainName(name) === plainName(query));
+  if (!area) return null;
+  return {
+    name: area.name === 'London' ? 'London, United Kingdom' : `${area.name}, London, United Kingdom`,
+    lat: area.lat, lon: area.lon, address: { country_code: 'gb', state: 'England' },
+  };
+}
+
+export function toLocation({ geometry, properties: p }) {
+  const [lon, lat] = geometry.coordinates;
+  const name = [...new Set([p.name ?? [p.housenumber, p.street].filter(Boolean).join(' '), p.city, p.state, p.country])].filter(Boolean).join(', ');
+  return { name, lat, lon, address: { country_code: p.countrycode?.toLowerCase(), state: p.state } };
+}
+
+export async function findLocation(query) {
+  const saved = savedLocation(await loadSavedPlaces(), query);
+  if (saved) return saved;
   return locations(query.toLowerCase(), () => lookupQueue(async () => {
-    const params = new URLSearchParams({ q: query, format: 'jsonv2', limit: '1', addressdetails: '1', 'accept-language': 'en' });
-    const [hit] = await getJson('Place search', `https://nominatim.openstreetmap.org/search?${params}`);
-    if (!hit) return null;
-    const { country_code, state } = hit.address ?? {};
-    return { name: hit.display_name, lat: Number(hit.lat), lon: Number(hit.lon), address: { country_code, state } };
+    const params = new URLSearchParams({ q: query, limit: '1', lang: 'en' });
+    const { features } = await getJson('Place search', `https://photon.komoot.io/api/?${params}`);
+    return features?.length ? toLocation(features[0]) : null;
   }));
 }
 
@@ -141,6 +163,19 @@ export function toPlace(element) {
     volunteer,
     notable: Boolean(tags.wikidata || tags.wikipedia),
   };
+}
+
+// The names people search for in an area, biggest first.
+const AREA_KINDS = ['city', 'town', 'borough', 'suburb', 'quarter', 'neighbourhood', 'village', 'square', 'station'];
+export async function downloadAreas(url, { lat, lon, km }) {
+  const around = `(around:${km * 1000},${lat},${lon})`;
+  const query = `[out:json][timeout:60];(node[name][place~"^(${AREA_KINDS.join('|')})$"]${around};node[name][railway=station]${around};);out;`;
+  const data = await getJson('OpenStreetMap', url, { method: 'POST', body: new URLSearchParams({ data: query }) });
+  if (data.remark) throw new SourceError('OpenStreetMap ran out of time.');
+  return data.elements
+    .map((node) => ({ name: node.tags.name, lat: node.lat, lon: node.lon, rank: AREA_KINDS.indexOf(node.tags.place ?? 'station') }))
+    .sort((a, b) => a.rank - b.rank || metresBetween({ lat, lon }, a) - metresBetween({ lat, lon }, b))
+    .map(({ rank, ...area }) => area);
 }
 
 export async function downloadPlaces(url, { lat, lon, km }, seconds = 30) {

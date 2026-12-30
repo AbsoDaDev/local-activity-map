@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { joinRepeats, joinRuns, loadSavedPlaces, mergeEvents, placesWithin, runsBetween, toEvent, toPlace, toSkiddleEvent, webUrl } from './sources.js';
+import { joinRepeats, joinRuns, loadSavedPlaces, mergeEvents, placesWithin, runsBetween, savedLocation, toEvent, toLocation, toPlace, toSkiddleEvent, webUrl } from './sources.js';
 
 test('places use the centre of mapped buildings and drop unusable entries', () => {
   const place = toPlace({ type: 'way', id: 1, center: { lat: 51, lon: 0 }, tags: { name: 'X', amenity: 'nightclub' } });
@@ -102,4 +102,20 @@ test('an end date is only claimed when it is known', () => {
   const [run] = joinRuns([show(1), show(2)]);
   assert.equal(runsBetween([{ ...run, endUnknown: true }], day(1), day(1))[0].limited, false);
   assert.equal(runsBetween([run], day(2), day(2))[0].limited, true); // its last day
+});
+
+test('London searches use saved areas and leave other cities alone', async () => {
+  const saved = await loadSavedPlaces();
+  const find = (query) => savedLocation(saved, query);
+  assert.ok(Math.abs(find('London').lat - 51.507) < 0.01);
+  for (const query of ['soho', 'Camden Town', "King's Cross", 'kings cross, london', 'Brixton Station']) {
+    assert.match(find(query).name, /London/, query);
+  }
+  assert.equal(find('Soho, New York'), null);
+  assert.equal(find('Manchester'), null);
+});
+
+test('place search results become a readable name', () => {
+  const place = toLocation({ geometry: { coordinates: [-2.2, 53.4] }, properties: { name: 'Manchester', state: 'England', country: 'United Kingdom', countrycode: 'GB' } });
+  assert.deepEqual(place, { name: 'Manchester, England, United Kingdom', lat: 53.4, lon: -2.2, address: { country_code: 'gb', state: 'England' } });
 });
