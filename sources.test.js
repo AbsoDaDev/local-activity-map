@@ -134,3 +134,12 @@ test('postcode results become a readable name', () => {
     { name: 'NW1 5DP, Westminster, England', lat: 51.5, lon: -0.1, address: { country_code: 'gb', state: 'England' } });
   assert.equal(postcodeLocation({ outcode: 'NW1', latitude: 1, longitude: 1, admin_district: ['Camden', 'Westminster'], country: ['England'] }).name, 'NW1, England');
 });
+
+test('Skiddle events use the largest picture from a known address', () => {
+  const small = 'http://d31fr2pwly4c4s.cloudfront.net/small.jpg';
+  const large = 'https://d31fr2pwly4c4s.cloudfront.net/large.jpg';
+  const photo = (event) => toSkiddleEvent({ id: 1, ...event }).photo;
+  assert.deepEqual(photo({ imageurl: small, largeimageurl: large }), { url: large });
+  assert.deepEqual(photo({ imageurl: small, xlargeimageurl: 'https://elsewhere.test/x.jpg' }), { url: small.replace('http:', 'https:') });
+  assert.equal(photo({}), null);
+});

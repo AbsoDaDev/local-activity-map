@@ -347,7 +347,7 @@ export function toSkiddleEvent(event) {
     time: (openingtimes.doorsopen || event.startdate?.slice(11, 16) || '').slice(0, 5),
     status: String(event.cancelled) === '1' ? 'cancelled' : '',
     url: webUrl(event.link),
-    photo: picture(event.largeimageurl || event.imageurl),
+    photo: picture(event.xlargeimageurl) ?? picture(event.largeimageurl) ?? picture(event.imageurl),
     price: skiddlePrice(event, category),
   });
 }
