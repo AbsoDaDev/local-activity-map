@@ -1,4 +1,5 @@
 /* global L */
+import { MOODS, countdown, isTomorrow, startingSoon, surprise, withoutChains } from './home.js';
 import { WANTS, buildPlan, metresBetween, planCost, swapStop } from './plan.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,7 +19,7 @@ const COLOURS = {
 const empty = () => ({ items: [], unloaded: 0, loading: false, error: '', needsKey: false });
 const state = {
   area: null, // { name, lat, lon, address? }
-  view: 'places',
+  view: 'home',
   events: empty(),
   places: empty(),
   volunteer: empty(), // loaded together with places
@@ -44,9 +45,11 @@ function el(tag, text = '', props = {}) {
   return node;
 }
 
+// The front page and the map each have their own message line.
 function setStatus(text, isError = false) {
-  $('status').textContent = text;
-  $('status').classList.toggle('error', isError);
+  const line = $(state.view === 'home' ? 'result' : 'status');
+  line.textContent = text;
+  line.classList.toggle('error', isError);
 }
 
 async function api(path, params, signal) {
@@ -128,7 +131,21 @@ async function checkOpen() {
   }
 }
 
-async function makePlan() {
+// The day's events, kept so that spinning again is instant.
+const eventsByDay = new Map();
+function eventsOn(params) {
+  const key = Object.values(params).join();
+  if (!eventsByDay.has(key)) {
+    eventsByDay.set(key, api('events', params).catch((error) => {
+      eventsByDay.delete(key);
+      return { items: [], error: error.message };
+    }));
+  }
+  return eventsByDay.get(key);
+}
+
+// A surprise strays further from the obvious choices and skips chains.
+async function makePlan({ surprising = false } = {}) {
   const budget = $('budget').valueAsNumber;
   const date = $('date').value;
   if (!state.area || state.places.loading || state.places.error) return render();
@@ -139,14 +156,13 @@ async function makePlan() {
   try {
     const { area } = state;
     const [events] = await Promise.all([
-      api('events', { lat: area.lat, lon: area.lon, km: $('distance').value, date }, signal)
-        .catch((error) => ({ items: [], error: error.message })),
+      eventsOn({ lat: area.lat, lon: area.lon, km: $('distance').value, date }),
       loadHoursLibrary(),
     ]);
     if (signal.aborted) return;
     const context = {
-      items: [...state.places.items, ...events.items.filter((item) => item.date === date && item.time)],
-      date, budget, centre: area, picked: new Set(state.picked), kids: $('kids').checked, isOpen: makeIsOpen(area), random: Math.random,
+      items: [...(surprising ? withoutChains(state.places.items) : state.places.items), ...events.items.filter((item) => item.date === date && item.time)],
+      date, budget, centre: area, picked: new Set(state.picked), kids: $('kids').checked, isOpen: makeIsOpen(area), random: () => Math.random() * (surprising ? 3 : 1),
     };
     const note = events.error ? 'Events could not be checked, so none are included.' : events.needsKey ? 'Live events are left out until an events key is added.' : '';
     state.plan = { ...buildPlan(context, { from: $('from').value, until: $('ends').checked ? $('until').value : '' }), context, rejected: new Set(), note };
@@ -155,9 +171,17 @@ async function makePlan() {
     state.plan = { stops: [], missing: [], error: error.message };
   }
   render();
-  const { stops } = state.plan;
-  if (state.view === 'plan' && stops.length) {
+  fitMap();
+}
+
+// The map has no size while the front page is up, so it is only fitted once showing.
+function fitMap() {
+  if (state.view === 'home' || !state.area) return;
+  const stops = state.view === 'plan' ? state.plan?.stops ?? [] : [];
+  if (stops.length) {
     map.fitBounds(L.latLngBounds(stops.map(({ item }) => [item.lat, item.lon])), { padding: [50, 50], maxZoom: 16, animate: false });
+  } else {
+    map.fitBounds(boundary.getBounds(), { animate: false });
   }
 }
 
@@ -210,7 +234,7 @@ function showArea(area) {
   state.picked.clear();
   state.shown = PAGE;
   boundary.setLatLng([area.lat, area.lon]).setRadius($('distance').value * 1000);
-  map.fitBounds(boundary.getBounds(), { animate: false });
+  fitMap();
   $('here').hidden = true;
   load('events');
   load('places');
@@ -223,7 +247,7 @@ async function search(query) {
     const { location } = await api('location', { q: query }, signal);
     if (signal.aborted) return;
     if (!location) return setStatus(`No place found for “${query}”. Check the spelling or add a country.`, true);
-    history.replaceState(null, '', `?${new URLSearchParams({ q: query })}`);
+    if (state.view !== 'home') history.replaceState(null, '', `?${new URLSearchParams({ q: query })}`);
     showArea({ ...location, query });
   } catch (error) {
     if (!signal.aborted) setStatus(error.message, true);
@@ -257,6 +281,20 @@ function details(item) {
   return [eventDate(item), item.venue, changed && changed[0].toUpperCase() + changed.slice(1)];
 }
 
+// A photo, or a coloured tile naming the category when there is none.
+function picture(item) {
+  const box = el('div', el('span', item.category), { className: 'pic' });
+  box.style.background = COLOURS[item.category] ?? COLOURS.Other;
+  if (item.photo) {
+    const image = el('img', '', { alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src: item.photo.url });
+    image.onerror = () => image.remove();
+    box.append(image);
+  }
+  return box;
+}
+
+const credit = ({ photo }) => (photo?.credit ? [link(`Photo: ${photo.credit}`, photo.page)] : []);
+
 const link = (text, href) => el('a', text, { href, target: '_blank', rel: 'noopener noreferrer' });
 
 function links(item) {
@@ -274,6 +312,8 @@ function links(item) {
 function popup(item) {
   const box = el('div');
   box.append(el('strong', item.name), ...[limitedLabel(item), item.price.label, ...details(item)].filter(Boolean).map((text) => el('span', text)), ...links(item));
+  if (item.photo) box.prepend(picture(item));
+  box.append(...credit(item));
   return box;
 }
 
@@ -284,6 +324,11 @@ function focusItem(item) {
   marker.openPopup();
 }
 
+function addPicture(row, item) {
+  row.classList.add('pictured');
+  row.prepend(picture(item));
+}
+
 function renderList(items) {
   $('list').replaceChildren(...items.slice(0, state.shown).map((item) => {
     const row = el('li');
@@ -291,9 +336,10 @@ function renderList(items) {
     name.onclick = () => focusItem(item);
     row.append(name, el('span', distance(item.metres), { className: 'aside' }));
     const text = el('p', [item.price.label, ...details(item)].filter(Boolean).join(' · '));
-    for (const anchor of links(item)) text.append(' · ', anchor);
+    for (const anchor of [...links(item), ...credit(item)]) text.append(' · ', anchor);
     if (item.limited) text.prepend(el('span', limitedLabel(item), { className: 'limited' }), ' ');
     row.append(text);
+    if (item.photo) addPicture(row, item);
     return row;
   }));
   $('more').hidden = items.length <= state.shown;
@@ -317,7 +363,7 @@ function renderStops(stops) {
     again.onclick = () => swap(index);
     const text = el('p', [item.category, item.venue ?? item.address].filter(Boolean).join(' · '));
     if (item.limited) text.prepend(el('span', limitedLabel(item), { className: 'limited' }), ' ');
-    for (const anchor of links(item)) text.append(' · ', anchor);
+    for (const anchor of [...links(item), ...credit(item)]) text.append(' · ', anchor);
     const warnings = [
       !hoursKnown && 'Opening hours not confirmed',
       ['Stage & screen', 'Live venues'].includes(item.category) && 'Check what’s on and book',
@@ -330,6 +376,7 @@ function renderStops(stops) {
     if (warnings) row.append(el('p', warnings));
     if (index) row.append(el('p', `${travel(stops[index - 1].item, item)} from stop ${index}`));
     row.append(again);
+    if (item.photo) addPicture(row, item);
     return row;
   }));
 }
@@ -437,7 +484,132 @@ function statusText({ items, unloaded, loading, needsKey, warning }, visible) {
   return `${count} near ${state.area.name}${more}${warning ? `. ${warning}` : ''}`;
 }
 
+const sample = (list, count) => list.map((item) => [Math.random(), item]).sort((a, b) => a[0] - b[0]).slice(0, count).map(([, item]) => item);
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const inArea = () => (/^London\b/.test(state.area.name) ? 'in London' : `near ${state.area.name}`);
+
+// Each reel slides through other places before stopping on its own.
+function drawReels(entries, spin) {
+  const pool = state.places.items.filter((item) => item.photo);
+  const slides = [];
+  $('reels').replaceChildren(...entries.map(({ item, note, price }, index) => {
+    const strip = el('div', '', { className: 'strip' });
+    strip.append(picture(item));
+    const reel = el('figure', strip);
+    if (note) {
+      const caption = el('figcaption');
+      caption.append(el('span', note), el('strong', item.name), el('span', price));
+      reel.append(caption);
+    }
+    if (spin && !still.matches) {
+      const passing = sample(pool, 7);
+      strip.append(...passing.map(picture));
+      for (const image of strip.querySelectorAll('img')) image.loading = 'eager';
+      reel.className = 'spinning';
+      const slide = strip.animate([{ transform: `translateY(-${passing.length * 100}%)` }, { transform: 'none' }], { duration: 1300 + index * 350, easing: 'cubic-bezier(.2,.75,.25,1)' });
+      slides.push(slide.finished.then(() => {
+        reel.className = '';
+        strip.replaceChildren(strip.firstElementChild);
+      }, () => {}));
+    }
+    return reel;
+  }));
+  const credits = entries.flatMap(({ item }) => credit(item));
+  $('credits').replaceChildren(...credits.flatMap((anchor) => [anchor, ' ']));
+  return Promise.all(slides);
+}
+
+async function spin(mood) {
+  if (!state.area || state.places.loading) return;
+  const day = new Date();
+  const tomorrow = isTomorrow(mood, day);
+  if (tomorrow) day.setDate(day.getDate() + 1);
+  // Uses the planner's own controls, so the full plan opens ready to adjust.
+  $('date').value = localDate(day);
+  $('budget').value = mood.budget;
+  $('from').value = mood.from;
+  $('ends').checked = Boolean(mood.until);
+  $('until').disabled = !mood.until;
+  if (mood.until) $('until').value = mood.until;
+  $('kids').checked = Boolean(mood.kids);
+  state.picked = new Set(mood.picked);
+  const buttons = [$('surprise'), ...$('moods').children];
+  for (const button of buttons) button.disabled = true;
+  $('full').hidden = true;
+  setStatus('Spinning…');
+  await makePlan({ surprising: true });
+  const stops = state.plan?.stops ?? [];
+  if (stops.length) {
+    await drawReels(stops.map(({ item, arrive }) => ({ item, note: clock(arrive), price: item.price.label })), true);
+  }
+  for (const button of buttons) button.disabled = false;
+  if (state.view !== 'home') return;
+  $('surprise').textContent = 'Spin again';
+  $('full').hidden = !stops.length;
+  if (!stops.length) return setStatus(state.places.error || state.plan?.error || 'Nothing fits right now. Try another mood.', true);
+  setStatus(`${mood.label}: ${tomorrow ? 'tomorrow' : 'today'}, ${clock(stops[0].arrive)} to ${clock(stops.at(-1).leave)}, about £${Math.round(planCost(stops))} each.${mood.kids ? ' Check age limits before you book.' : ''}`);
+}
+
+let looked; // the places last sampled from, so the photos do not reshuffle on every update
+function renderHome() {
+  const { places, events } = state;
+  const soon = startingSoon(events.items);
+  $('soon').hidden = events.loading ? false : !soon.length;
+  document.querySelector('#soon h2').textContent = `Starting soon ${inArea()}`;
+  document.querySelector('#soon .row').replaceChildren(...(events.loading ? [el('p', 'Loading events…')] : soon.map(({ event, start }) => {
+    const card = event.url ? link('', event.url) : el('div');
+    card.className = 'card';
+    card.append(picture(event), el('span', countdown(start), { className: 'limited' }), el('strong', event.name), el('span', [event.venue, event.price.label].filter(Boolean).join(' · ')));
+    return card;
+  })));
+  if (places.loading || looked === places.items) return;
+  looked = places.items;
+  $('surprise').disabled = !places.items.length;
+  if (places.error) return setStatus(places.error, true);
+  const seen = places.items.filter((item) => item.photo && item.notable && !['Food', 'Bars & pubs'].includes(item.category));
+  const chosen = sample(seen, 11);
+  $('full').hidden = true;
+  $('surprise').textContent = 'Surprise me';
+  if (chosen.length) drawReels(chosen.slice(0, 3).map((item) => ({ item })));
+  setStatus(`${places.items.length.toLocaleString()} places ${inArea()} to land on.`);
+  $('look').hidden = chosen.length < 4;
+  document.querySelector('#look h2').textContent = `Worth a look ${inArea()}`;
+  document.querySelector('#look .cards').replaceChildren(...chosen.slice(3).map((item) => {
+    const card = el('div', '', { className: 'card' });
+    const open = el('button', '', { type: 'button' });
+    open.append(picture(item), el('strong', item.name), el('span', [item.category, item.price.label].filter(Boolean).join(' · ')));
+    open.onclick = () => {
+      openView('places');
+      focusItem(item);
+    };
+    card.append(open, ...credit(item));
+    return card;
+  }));
+}
+
+function showPage() {
+  const home = state.view === 'home';
+  $('home').hidden = !home;
+  document.querySelector('main').hidden = home;
+  $('within').hidden = home;
+  if (!home) map.invalidateSize();
+}
+
+// Leaves the front page for the map. The browser's back button returns to it.
+function openView(view) {
+  const q = state.area?.query;
+  if (state.view === 'home') history.pushState(null, '', `?${q ? new URLSearchParams({ q }) : 'map'}`);
+  state.view = view;
+  state.shown = PAGE;
+  showPage();
+  if (state.area) render();
+  fitMap();
+}
+
+const wantsMap = () => ['q', 'map'].some((name) => new URLSearchParams(location.search).has(name));
+
 function render() {
+  if (state.view === 'home') return renderHome();
   const planning = state.view === 'plan';
   const current = planning ? state.places : state[state.view];
   for (const button of document.querySelectorAll('[data-view]')) {
@@ -475,7 +647,9 @@ function render() {
 $('search').onsubmit = (event) => {
   event.preventDefault();
   const query = $('query').value.trim();
-  if (query) search(query);
+  if (!query) return;
+  if (state.view === 'home') openView('places');
+  search(query);
 };
 $('distance').onchange = () => state.area && showArea(state.area);
 $('days').onchange = () => state.area && load('events');
@@ -519,6 +693,7 @@ tomorrow.setDate(tomorrow.getDate() + 1);
 $('date').value = localDate(tomorrow);
 $('openat').value = `${localDate(new Date())}T19:00`;
 $('locate').onclick = () => {
+  if (state.view === 'home') openView('places');
   setStatus('Finding your location…');
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => {
@@ -535,5 +710,33 @@ $('here').onclick = () => {
   showArea({ name: 'this point on the map', lat, lon: lng });
 };
 
-$('query').value = new URLSearchParams(location.search).get('q') || 'London';
-search($('query').value);
+$('surprise').onclick = () => spin(surprise());
+$('moods').append(...MOODS.map((mood) => el('button', mood.label, { type: 'button', onclick: () => spin(mood) })));
+$('full').onclick = () => openView('plan');
+for (const button of document.querySelectorAll('[data-open]')) {
+  button.onclick = () => {
+    state.picked.clear();
+    openView(button.dataset.open);
+  };
+}
+$('brand').onclick = (event) => {
+  event.preventDefault();
+  if (state.view === 'home') return;
+  history.pushState(null, '', '/');
+  window.onpopstate();
+};
+window.onpopstate = () => {
+  state.view = wantsMap() ? 'places' : 'home';
+  state.picked.clear();
+  looked = null;
+  showPage();
+  if (state.area) render();
+  fitMap();
+};
+setInterval(() => state.view === 'home' && state.area && renderHome(), 60_000);
+
+if (wantsMap()) state.view = 'places';
+showPage();
+const wanted = new URLSearchParams(location.search).get('q') || 'London';
+if (state.view !== 'home') $('query').value = wanted;
+search(wanted);

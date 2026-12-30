@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { BusyError, createRateLimit } from './limits.js';
-import { SourceError, findLocation, getEvents, getPlaces } from './sources.js';
+import { PICTURE_HOSTS, SourceError, findLocation, getEvents, getPlaces } from './sources.js';
 
 // Private to this computer unless a host sets HOST.
 const HOST = process.env.HOST || '127.0.0.1';
@@ -19,7 +19,7 @@ const HEADERS = {
     "script-src 'self' https://unpkg.com",
     "style-src 'self' https://unpkg.com https://fonts.googleapis.com",
     'font-src https://fonts.gstatic.com',
-    "img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com",
+    `img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com https://thumb.wikimedia.org https://upload.wikimedia.org ${PICTURE_HOSTS.map((host) => `https://${host}`).join(' ')}`,
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",
@@ -30,6 +30,7 @@ const FILES = {
   '/': ['index.html', 'text/html'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/app.js': ['app.js', 'text/javascript'],
+  '/home.js': ['home.js', 'text/javascript'],
   '/plan.js': ['plan.js', 'text/javascript'],
   '/style.css': ['style.css', 'text/css'],
 };

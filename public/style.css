@@ -58,7 +58,63 @@ a{color:var(--main)}
 #here{position:absolute;z-index:1000;top:14px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;white-space:nowrap}
 .leaflet-popup-content{font-size:15px}
 .leaflet-popup-content strong,.leaflet-popup-content span,.leaflet-popup-content a{display:block}
+h1 a{color:inherit;text-decoration:none}
+.pic{position:relative;overflow:hidden;border-radius:8px;display:grid;align-items:end}
+.pic span{color:#fff;font-weight:700;line-height:1.05;padding:8px}
+.pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+li.pictured{grid-template-columns:76px minmax(0,1fr) auto}
+li.pictured>.pic{width:76px;height:76px;grid-row:1/span 7;font-size:13px}
+li.pictured p{grid-column:2/-1}
+#stops li.pictured button{grid-column:2}
+#stops li.pictured .when{grid-column:2/-1}
+.leaflet-popup-content .pic{height:130px;margin-bottom:8px;width:220px}
+#home{flex:1;min-height:0;overflow-y:auto}
+.wrap{max-width:1240px;margin:auto;padding:clamp(24px,4vw,52px) clamp(16px,4vw,48px)}
+#home h2{font-size:clamp(28px,4vw,40px);line-height:1.05;letter-spacing:-.02em;margin:0 0 18px}
+#hero{background:var(--sun)}
+#hero h2{font-size:clamp(40px,8vw,84px);letter-spacing:-.04em;margin:0}
+#hero h2+p{font-size:clamp(17px,2vw,21px);margin:8px 0 22px}
+#reels{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px;min-height:clamp(180px,34vh,340px)}
+figure{margin:0;position:relative;overflow:hidden;border-radius:14px;background:var(--ink);height:clamp(180px,34vh,340px)}
+.strip,.strip .pic{height:100%}
+.strip .pic{border-radius:0;font-size:clamp(20px,3vw,34px);align-items:start}
+figcaption{position:absolute;inset:auto 0 0;padding:44px 14px 12px;color:#fff;background:linear-gradient(transparent,#1d1117e6 45%);transition:opacity .25s;overflow-wrap:anywhere}
+figcaption *{display:block}
+figcaption strong{font-size:19px;line-height:1.15}
+figcaption span{font-size:14px;font-weight:600}
+.spinning figcaption{opacity:0}
+#result{font-size:18px;font-weight:600;margin:16px 0 12px;min-height:27px}
+#result.error{color:#a30b2d}
+.go{display:flex;flex-wrap:wrap;gap:10px}
+.go button{font-size:22px;min-height:60px;padding:0 28px;border:0;border-radius:12px}
+#surprise{background:var(--main);color:#fff}
+#full{background:var(--ink);color:#fff}
+#home button:disabled{cursor:default;opacity:.6}
+#moods{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+#moods button{border:2px solid var(--ink)}
+#credits{font-size:13px;margin:14px 0 0;min-height:20px}
+#credits a{color:var(--ink);margin-right:12px}
+#soon{background:var(--ink);color:#fff}
+#soon .row{scrollbar-color:#8d7a82 transparent;scrollbar-width:thin;display:flex;gap:14px;overflow-x:auto;padding:4px 4px 14px;margin-bottom:12px}
+#soon .card{flex:0 0 230px;color:#fff;text-decoration:none}
+#soon .card>*{display:block}
+#soon .card .pic{display:grid;height:150px;margin-bottom:10px}
+#soon .limited{width:max-content;font-size:14px;margin-bottom:6px}
+#soon :focus-visible{outline-color:var(--sun)}
+.card strong{font-size:18px;line-height:1.2;overflow-wrap:anywhere}
+.card>span,.card button>span{font-size:14px;font-weight:400}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:22px 14px;margin-bottom:24px}
+.card button{display:block;width:100%;border:0;padding:0;text-align:left}
+.card button>*{display:block}
+.card button .pic{display:grid;height:190px;margin-bottom:8px}
+.card a[href*=wikimedia]{font-size:13px;color:var(--soft)}
+.card button:hover strong{color:var(--main)}
 @media(max-width:760px){
+  #reels{grid-auto-flow:row;grid-template-columns:repeat(6,minmax(0,1fr))}
+  #reels figure{height:170px;grid-column:span 3}
+  #reels figure:nth-last-child(1):nth-child(odd){grid-column:1/-1}
+  .go button{flex:1 1 auto;font-size:19px;padding:0 16px}
+  .cards{grid-template-columns:repeat(2,minmax(0,1fr))}.card button .pic{height:130px}
   header{padding:12px 16px}h1{font-size:26px}
   #search{flex-basis:100%}#search button{padding:0 10px}
   main{grid-template-columns:minmax(0,1fr);grid-template-rows:40% minmax(0,1fr)}

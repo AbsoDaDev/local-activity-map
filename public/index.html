@@ -16,7 +16,7 @@
 <body>
 <header>
   <div>
-    <h1>AbsoExplore</h1>
+    <h1><a id="brand" href="/">AbsoExplore</a></h1>
     <p>What's on around you</p>
   </div>
   <form id="search" role="search">
@@ -24,11 +24,42 @@
     <button type="submit">Search</button>
     <button type="button" id="locate">Near me</button>
   </form>
-  <label>Within
+  <label id="within">Within
     <select id="distance"><option value="1">1 km</option><option value="3" selected>3 km</option><option value="5">5 km</option><option value="10">10 km</option></select>
   </label>
 </header>
-<main>
+<section id="home" aria-label="Front page">
+  <div id="hero">
+    <div class="wrap">
+      <h2>Bored in London?</h2>
+      <p>Spin for a random day out, with times, prices and a route.</p>
+      <div id="reels"></div>
+      <p id="result" role="status">Loading places…</p>
+      <div class="go">
+        <button type="button" id="surprise" disabled>Surprise me</button>
+        <button type="button" id="full" hidden>See the full plan</button>
+      </div>
+      <div id="moods" role="group" aria-label="Pick a mood"></div>
+      <p id="credits"></p>
+    </div>
+  </div>
+  <div id="soon">
+    <div class="wrap">
+      <h2></h2>
+      <div class="row"></div>
+      <button type="button" data-open="events">See all events</button>
+    </div>
+  </div>
+  <div id="look">
+    <div class="wrap">
+      <h2></h2>
+      <div class="cards"></div>
+      <button type="button" data-open="places">See everything on the map</button>
+      <button type="button" data-open="volunteer">Find somewhere to volunteer</button>
+    </div>
+  </div>
+</section>
+<main hidden>
   <section id="panel" aria-label="Results">
     <div class="views">
       <button type="button" data-view="events" aria-pressed="false">Events <span></span></button>

@@ -86,6 +86,14 @@ export function webUrl(value) {
   }
 }
 
+// Where event sellers keep their pictures. The page may only load images from these (see server.js).
+export const PICTURE_HOSTS = ['d31fr2pwly4c4s.cloudfront.net', 'skiddle.imgix.net', 's1.ticketm.net'];
+
+function picture(value) {
+  const url = webUrl(value)?.replace(/^http:/, 'https:');
+  return url && PICTURE_HOSTS.includes(new URL(url).host) ? { url } : null;
+}
+
 // Prices are { gbp, label }. gbp is null when there is nothing sensible to compare.
 function typicalPrice(kind) {
   const gbp = TYPICAL_GBP[kind];
@@ -198,6 +206,7 @@ export function toPlace(element) {
     price: volunteer ? { gbp: null, label: '' } : placePrice(tags, tags[key]),
     volunteer,
     notable: Boolean(tags.wikidata || tags.wikipedia),
+    wikidata: /^Q\d+$/.exec(tags.wikidata ?? '')?.[0],
   };
 }
 
@@ -296,6 +305,7 @@ export function toEvent(event, rates = {}) {
     time: event.dates?.start?.localTime?.slice(0, 5) ?? '',
     status: event.dates?.status?.code ?? '',
     url: webUrl(event.url),
+    photo: picture(event.images?.find(({ width }) => width >= 400 && width <= 1100)?.url),
     price: eventPrice(event, category, rates),
   });
 }
@@ -337,6 +347,7 @@ export function toSkiddleEvent(event) {
     time: (openingtimes.doorsopen || event.startdate?.slice(11, 16) || '').slice(0, 5),
     status: String(event.cancelled) === '1' ? 'cancelled' : '',
     url: webUrl(event.link),
+    photo: picture(event.largeimageurl || event.imageurl),
     price: skiddlePrice(event, category),
   });
 }

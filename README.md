@@ -9,6 +9,7 @@ This is a personal, non-commercial project in development.
 - **Places:** clubs, bars, live venues, theatres, museums, attractions, food and markets, sorted by distance or price.
 - **Events:** gigs, club nights, festivals and exhibitions, with limited-time ones first and links to the seller for tickets.
 - **Volunteer:** nearby charities and community groups, and links to sites with current openings.
+- **Front page:** spin for a random day out, pick a mood, or see what starts soon.
 - **Plan my day:** a timed route that fits your budget, opening hours and walking distance. "With kids" picks family things by event name, so it can miss some.
 
 Events need an API key. Everything else works without one.
@@ -36,6 +37,7 @@ Free sites sleep after 15 quiet minutes and take about a minute to wake.
   Overpass service run by [Private.coffee](https://overpass.private.coffee/).
 - Events: Ticketmaster and Skiddle.
 - Exchange rates: Frankfurter.
+- Place photos: Wikimedia Commons, each credited to its photographer with its licence. Event pictures: the ticket seller.
 
 Places and area names within 25 km of central London are saved in `data/london.json.gz`, so they load without a live service.
 Run `npm run update-places` every few months to refresh them. It also tests every website link and removes the dead ones, which takes several minutes. That file is OpenStreetMap data under the
