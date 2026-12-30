@@ -1,0 +1,32 @@
+# Local activity map
+
+Search any city, area or address and see what there is to do nearby, on a map and in a list.
+
+This is a personal, non-commercial project in development.
+
+## What it does
+
+- **Places:** clubs, bars, live venues, theatres, museums, attractions, food and markets, sorted by distance or price.
+- **Events:** gigs, club nights, festivals and exhibitions, with limited-time ones first and links to the seller for tickets.
+- **Volunteer:** nearby charities and community groups, and links to sites with current openings.
+- **Plan my day:** a timed route that fits your budget, opening hours and walking distance.
+
+Events need an API key and have not been tested with live listings yet. Everything else works without one.
+
+## Run it
+
+Needs Node.js 22.9 or newer. There is nothing to install.
+
+1. For events, copy `.env.example` to `.env` and add a Ticketmaster key, a Skiddle key, or both.
+2. Run `npm start` and open http://localhost:3000.
+
+Run the tests with `npm test`.
+
+## Data
+
+- Places and place search: [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through Overpass and Nominatim.
+- Events: Ticketmaster and Skiddle.
+- Exchange rates: Frankfurter.
+
+Prices marked "about" are typical UK amounts set in `TYPICAL_GBP` in `sources.js`, not real quotes.
+The public OpenStreetMap servers are for light use, so a busy public launch needs a hosted provider.

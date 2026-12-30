@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>What's happening near you</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>What's happening in</h1>
+  <form id="search" role="search">
+    <input id="query" type="search" aria-label="City, area or address" placeholder="City, area or address" maxlength="200" required>
+    <button type="submit">Search</button>
+    <button type="button" id="locate">Near me</button>
+  </form>
+  <label>Within
+    <select id="distance"><option value="1">1 km</option><option value="3" selected>3 km</option><option value="5">5 km</option><option value="10">10 km</option></select>
+  </label>
+</header>
+<main>
+  <section id="panel" aria-label="Results">
+    <div class="views">
+      <button type="button" data-view="events" aria-pressed="false">Events <span></span></button>
+      <button type="button" data-view="places" aria-pressed="true">Places <span></span></button>
+      <button type="button" data-view="volunteer" aria-pressed="false">Volunteer <span></span></button>
+      <button type="button" data-view="plan" aria-pressed="false">Plan my day</button>
+    </div>
+    <div id="options">
+      <select id="sort" aria-label="Sort by"><option value="">Nearest first</option><option value="soon">Soonest first</option><option value="low">Cheapest first</option><option value="high">Most expensive first</option></select>
+      <select id="days" aria-label="Event dates"><option value="1">Next 24 hours</option><option value="7" selected>Next 7 days</option><option value="30">Next 30 days</option></select>
+    </div>
+    <form id="planner" hidden>
+      <label>Day <input id="date" type="date" required></label>
+      <label>When <select id="part"><option value="all">Whole day</option><option value="day">Daytime</option><option value="evening">Evening</option></select></label>
+      <label>Budget each (£) <input id="budget" type="number" min="0" max="10000" step="1" value="80" required></label>
+      <button type="submit">Make another plan</button>
+    </form>
+    <div id="filters" role="group" aria-label="Categories"></div>
+    <div id="openings" hidden>
+      <strong>Find current openings</strong>
+      <p></p>
+    </div>
+    <p id="status" role="status"></p>
+    <ul id="list"></ul>
+    <ol id="stops"></ol>
+    <button type="button" id="more" hidden>Show more</button>
+  </section>
+  <div id="mapwrap">
+    <div id="map"></div>
+    <button type="button" id="here" hidden>Search this area</button>
+  </div>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
