@@ -5,6 +5,7 @@
   "engines": { "node": ">=22.9 <25" },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "update-places": "node update-places.js"
   }
 }

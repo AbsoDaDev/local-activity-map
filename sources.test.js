@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeEvents, toEvent, toPlace, toSkiddleEvent, webUrl } from './sources.js';
+import { loadSavedPlaces, mergeEvents, placesWithin, toEvent, toPlace, toSkiddleEvent, webUrl } from './sources.js';
 
 test('places use the centre of mapped buildings and drop unusable entries', () => {
   const place = toPlace({ type: 'way', id: 1, center: { lat: 51, lon: 0 }, tags: { name: 'X', amenity: 'nightclub' } });
@@ -58,4 +58,13 @@ test('Skiddle events keep overnight club nights as one date', () => {
 test('the same show from two sellers appears once', () => {
   const show = { venue: 'O2', date: '2027-01-02', time: '19:00' };
   assert.equal(mergeEvents([[{ ...show, name: 'The Band' }], [{ ...show, name: 'the band!' }, { ...show, name: 'Other' }]]).length, 2);
+});
+
+test('saved places answer only searches they fully cover', async () => {
+  const saved = await loadSavedPlaces();
+  const soho = placesWithin(saved, { lat: 51.513, lon: -0.135, km: 1 });
+  assert.ok(soho.length > 200 && soho.length < saved.items.length);
+  assert.ok(soho.some(({ category }) => category === 'Clubs'));
+  assert.equal(placesWithin(saved, { lat: 51.507, lon: 0.2, km: 10 }), null);
+  assert.equal(placesWithin(saved, { lat: 48.857, lon: 2.352, km: 1 }), null);
 });

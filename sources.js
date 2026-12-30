@@ -1,5 +1,8 @@
 // Fetches activity data from outside services and normalises it for the page.
+import { readFile } from 'node:fs/promises';
+import { gunzipSync } from 'node:zlib';
 import { createCache, createQueue } from './limits.js';
+import { metresBetween } from './public/plan.js';
 
 const HEADERS = { 'User-Agent': 'local-activity-map/0.1' };
 
@@ -38,6 +41,10 @@ const TYPICAL_GBP = {
 };
 
 export class SourceError extends Error {}
+class BusySourceError extends SourceError {}
+
+// Open to any project. The main server, overpass-api.de, asks websites not to use it and refuses some hosts.
+const PLACES_URL = 'https://overpass.private.coffee/api/interpreter';
 
 const MINUTE = 60_000;
 const locations = createCache({ max: 500, ttlMs: 24 * 60 * MINUTE });
@@ -54,10 +61,12 @@ async function getJson(name, url, options = {}) {
   let res;
   try {
     res = await fetch(url, { ...options, headers: HEADERS, signal: AbortSignal.timeout(40_000) });
-  } catch {
+  } catch (error) {
+    // The address is left out because it can contain an API key.
+    console.error(`${name} unreachable:`, error.cause?.code ?? error.cause?.message ?? error.name);
     throw new SourceError(`${name} could not be reached. Try again shortly.`);
   }
-  if (res.status === 429) throw new SourceError(`${name} is busy. Wait a minute and try again.`);
+  if ([429, 503, 504].includes(res.status)) throw new BusySourceError(`${name} is busy. Wait a minute and try again.`);
   if (res.status === 401) throw new SourceError(`${name} rejected the API key. Check .env and restart.`);
   if (!res.ok) throw new SourceError(`${name} returned an error (${res.status}).`);
   try {
@@ -134,24 +143,42 @@ export function toPlace(element) {
   };
 }
 
-export function getPlaces({ lat, lon, km }) {
-  return places(`${lat},${lon},${km}`, () => placesQueue(async () => {
-    const filters = ALL_TAGS.map(([, key, values, extra = '']) =>
-      `nwr[name]["${key}"~"^(${values.join('|')})$"]${extra}(around:${km * 1000},${lat},${lon});`);
-    const data = await getJson('OpenStreetMap', 'https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      body: new URLSearchParams({ data: `[out:json][timeout:30];(${filters.join('')});out center tags;` }),
-    });
-    // Overpass reports timeouts as a 200 with a remark and partial data.
-    if (data.remark) throw new SourceError('OpenStreetMap ran out of time. Try a smaller distance.');
-    return data.elements.map(toPlace).filter(Boolean);
-  }));
+export async function downloadPlaces(url, { lat, lon, km }, seconds = 30) {
+  const filters = ALL_TAGS.map(([, key, values, extra = '']) =>
+    `nwr[name]["${key}"~"^(${values.join('|')})$"]${extra}(around:${km * 1000},${lat},${lon});`);
+  const data = await getJson('OpenStreetMap', url, {
+    method: 'POST',
+    body: new URLSearchParams({ data: `[out:json][timeout:${seconds}];(${filters.join('')});out center tags;` }),
+  });
+  // Overpass reports timeouts as a 200 with a remark and partial data.
+  if (data.remark) throw new SourceError('OpenStreetMap ran out of time. Try a smaller distance.');
+  return data.elements.map(toPlace).filter(Boolean);
 }
 
-// How much of each currency one pound buys.
-function getRates() {
-  return exchangeRates('GBP', async () =>
-    (await getJson('Exchange rates', 'https://api.frankfurter.dev/v1/latest?base=GBP')).rates);
+// London is saved with the site (see update-places.js), so it works even when the live service does not.
+let saved;
+export function loadSavedPlaces() {
+  saved ??= readFile(new URL('data/london.json.gz', import.meta.url)).then((file) => JSON.parse(gunzipSync(file)));
+  return saved;
+}
+
+export function placesWithin({ area, items }, wanted) {
+  if (metresBetween(area, wanted) + wanted.km * 1000 > area.km * 1000) return null;
+  return items.filter((item) => metresBetween(wanted, item) <= wanted.km * 1000);
+}
+
+export async function getPlaces(area) {
+  const nearby = placesWithin(await loadSavedPlaces(), area);
+  if (nearby) return nearby;
+  return places(`${area.lat},${area.lon},${area.km}`, () => placesQueue(async () => {
+    try {
+      return await downloadPlaces(PLACES_URL, area);
+    } catch (error) {
+      if (!(error instanceof BusySourceError)) throw error;
+      await new Promise((done) => setTimeout(done, 10_000)); // the wait the service asks for
+      return downloadPlaces(PLACES_URL, area);
+    }
+  }));
 }
 
 // Festivals, pop-ups and runs that end soon, as opposed to ordinary dated events.
