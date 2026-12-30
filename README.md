@@ -38,7 +38,7 @@ Free sites sleep after 15 quiet minutes and take about a minute to wake.
 - Exchange rates: Frankfurter.
 
 Places and area names within 25 km of central London are saved in `data/london.json.gz`, so they load without a live service.
-Run `npm run update-places` every few months to refresh them. That file is OpenStreetMap data under the
+Run `npm run update-places` every few months to refresh them. It also tests every website link and removes the dead ones, which takes several minutes. That file is OpenStreetMap data under the
 [ODbL](https://opendatacommons.org/licenses/odbl/).
 
 Prices marked "about" are typical UK amounts set in `TYPICAL_GBP` in `sources.js`, not real quotes.
