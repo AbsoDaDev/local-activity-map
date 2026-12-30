@@ -1,4 +1,6 @@
 // Fetches activity data from outside services and normalises it for the page.
+import { createCache, createQueue } from './limits.js';
+
 const HEADERS = { 'User-Agent': 'local-activity-map/0.1' };
 
 // Some categories are only useful, or manageable in number, with an extra filter.
@@ -37,16 +39,16 @@ const TYPICAL_GBP = {
 
 export class SourceError extends Error {}
 
-const cache = new Map();
-function cached(key, ttlMs, load) {
-  const hit = cache.get(key);
-  if (hit && hit.expires > Date.now()) return hit.value;
-  const value = load();
-  cache.set(key, { value, expires: Date.now() + ttlMs });
-  if (cache.size > 300) cache.delete(cache.keys().next().value);
-  value.catch(() => { if (cache.get(key)?.value === value) cache.delete(key); });
-  return value;
-}
+const MINUTE = 60_000;
+const locations = createCache({ max: 500, ttlMs: 24 * 60 * MINUTE });
+const places = createCache({ max: 20, ttlMs: 6 * 60 * MINUTE }); // several megabytes each in big cities
+const events = createCache({ max: 60, ttlMs: 15 * MINUTE });
+const exchangeRates = createCache({ max: 1, ttlMs: 12 * 60 * MINUTE });
+
+// Nominatim's rules allow at most one request per second.
+const lookupQueue = createQueue({ atOnce: 1, gapMs: 1100, maxWaiting: 10 });
+const placesQueue = createQueue({ atOnce: 2, maxWaiting: 10 });
+const eventsQueue = createQueue({ atOnce: 4, maxWaiting: 30 });
 
 async function getJson(name, url, options = {}) {
   let res;
@@ -99,20 +101,14 @@ function eventPrice(event, category, rates) {
   };
 }
 
-// Nominatim allows at most one request per second, so lookups queue.
-let nextLookup = Promise.resolve();
 export function findLocation(query) {
-  return cached(`geo:${query.toLowerCase()}`, 24 * 3600_000, () => {
-    const lookup = nextLookup.then(async () => {
-      const params = new URLSearchParams({ q: query, format: 'jsonv2', limit: '1', addressdetails: '1', 'accept-language': 'en' });
-      const [hit] = await getJson('Place search', `https://nominatim.openstreetmap.org/search?${params}`);
-      if (!hit) return null;
-      const { country_code, state } = hit.address ?? {};
-      return { name: hit.display_name, lat: Number(hit.lat), lon: Number(hit.lon), address: { country_code, state } };
-    });
-    nextLookup = lookup.catch(() => {}).then(() => new Promise((done) => setTimeout(done, 1100)));
-    return lookup;
-  });
+  return locations(query.toLowerCase(), () => lookupQueue(async () => {
+    const params = new URLSearchParams({ q: query, format: 'jsonv2', limit: '1', addressdetails: '1', 'accept-language': 'en' });
+    const [hit] = await getJson('Place search', `https://nominatim.openstreetmap.org/search?${params}`);
+    if (!hit) return null;
+    const { country_code, state } = hit.address ?? {};
+    return { name: hit.display_name, lat: Number(hit.lat), lon: Number(hit.lon), address: { country_code, state } };
+  }));
 }
 
 export function toPlace(element) {
@@ -139,7 +135,7 @@ export function toPlace(element) {
 }
 
 export function getPlaces({ lat, lon, km }) {
-  return cached(`places:${lat},${lon},${km}`, 6 * 3600_000, async () => {
+  return places(`${lat},${lon},${km}`, () => placesQueue(async () => {
     const filters = ALL_TAGS.map(([, key, values, extra = '']) =>
       `nwr[name]["${key}"~"^(${values.join('|')})$"]${extra}(around:${km * 1000},${lat},${lon});`);
     const data = await getJson('OpenStreetMap', 'https://overpass-api.de/api/interpreter', {
@@ -149,12 +145,12 @@ export function getPlaces({ lat, lon, km }) {
     // Overpass reports timeouts as a 200 with a remark and partial data.
     if (data.remark) throw new SourceError('OpenStreetMap ran out of time. Try a smaller distance.');
     return data.elements.map(toPlace).filter(Boolean);
-  });
+  }));
 }
 
 // How much of each currency one pound buys.
 function getRates() {
-  return cached('rates', 12 * 3600_000, async () =>
+  return exchangeRates('GBP', async () =>
     (await getJson('Exchange rates', 'https://api.frankfurter.dev/v1/latest?base=GBP')).rates);
 }
 
@@ -222,7 +218,7 @@ export function toSkiddleEvent(event) {
 }
 
 function getTicketmaster({ lat, lon, km, days, date }, apiKey) {
-  return cached(`ticketmaster:${lat},${lon},${km},${date ?? days}`, 15 * 60_000, async () => {
+  return events(`ticketmaster:${lat},${lon},${km},${date ?? days}`, () => eventsQueue(async () => {
     const stamp = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
     const now = Date.now();
     const params = new URLSearchParams({
@@ -244,11 +240,11 @@ function getTicketmaster({ lat, lon, km, days, date }, apiKey) {
     const rates = foreign ? await getRates().catch(() => ({})) : {};
     const items = found.map((event) => toEvent(event, rates));
     return { items, total: data.page?.totalElements ?? items.length };
-  });
+  }));
 }
 
 function getSkiddle({ lat, lon, km, days, date }, apiKey) {
-  return cached(`skiddle:${lat},${lon},${km},${date ?? days}`, 15 * 60_000, async () => {
+  return events(`skiddle:${lat},${lon},${km},${date ?? days}`, () => eventsQueue(async () => {
     const day = (ms) => new Date(ms).toISOString().slice(0, 10);
     const search = (extra) => getJson('Skiddle', `https://www.skiddle.com/api/v1/events/search/?${new URLSearchParams({
       api_key: apiKey,
@@ -264,7 +260,7 @@ function getSkiddle({ lat, lon, km, days, date }, apiKey) {
     const [all, ...limited] = await Promise.all([{}, { eventcode: 'FEST' }, { eventcode: 'EXHIB' }].map(search));
     const found = new Map([...limited, all].flatMap(({ results }) => results ?? []).map((event) => [event.id, event]));
     return { items: [...found.values()].map(toSkiddleEvent), total: Math.max(Number(all.totalcount) || 0, found.size) };
-  });
+  }));
 }
 
 // The same show is often sold in several places.

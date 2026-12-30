@@ -1,0 +1,13 @@
+# Add TICKETMASTER_API_KEY and SKIDDLE_API_KEY in Render's Environment settings, not here.
+services:
+  - type: web
+    name: local-activity-map
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: node --test
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: HOST
+        value: 0.0.0.0

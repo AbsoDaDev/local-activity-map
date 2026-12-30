@@ -15,12 +15,18 @@ Events need an API key and have not been tested with live listings yet. Everythi
 
 ## Run it
 
-Needs Node.js 22.9 or newer. There is nothing to install.
+Needs Node.js 22.9 to 24. There is nothing to install.
 
 1. For events, copy `.env.example` to `.env` and add a Ticketmaster key, a Skiddle key, or both.
 2. Run `npm start` and open http://localhost:3000.
 
 Run the tests with `npm test`.
+
+## Put it online
+
+`render.yaml` sets up a free [Render](https://render.com) site: choose New, then Blueprint, and pick this repository.
+Add event keys under the service's Environment settings, never in the code.
+Free sites sleep after 15 quiet minutes and take about a minute to wake.
 
 ## Data
 

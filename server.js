@@ -1,8 +1,30 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { BusyError, createRateLimit } from './limits.js';
 import { SourceError, findLocation, getEvents, getPlaces } from './sources.js';
 
-const PORT = 3000;
+// Private to this computer unless a host sets HOST.
+const HOST = process.env.HOST || '127.0.0.1';
+const PORT = Number(process.env.PORT) || 3000;
+const compress = promisify(gzip);
+const allowVisitor = createRateLimit({ max: 60, windowMs: 60_000 });
+const HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  // Map tiles require the site address, but nobody needs the search text.
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self' https://unpkg.com",
+    "style-src 'self' https://unpkg.com https://fonts.googleapis.com",
+    'font-src https://fonts.gstatic.com',
+    "img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; '),
+};
 const KEYS = { ticketmaster: process.env.TICKETMASTER_API_KEY, skiddle: process.env.SKIDDLE_API_KEY };
 const FILES = {
   '/': ['index.html', 'text/html'],
@@ -45,25 +67,42 @@ const API = {
   },
 };
 
-createServer(async (req, res) => {
-  const send = (status, type, body) => {
-    res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'X-Content-Type-Options': 'nosniff' });
-    res.end(body);
+// Behind a host's proxy every connection looks the same, so use the address it reports.
+// It can be faked, which is why the queues in sources.js also cap total outside requests.
+function visitorOf(req) {
+  return req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+}
+
+const server = createServer(async (req, res) => {
+  const send = async (status, type, body) => {
+    const headers = { ...HEADERS, 'Content-Type': `${type}; charset=utf-8`, Vary: 'Accept-Encoding' };
+    const zipped = body.length > 1000 && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
+    const content = zipped ? await compress(body) : body;
+    if (zipped) headers['Content-Encoding'] = 'gzip';
+    res.writeHead(status, headers);
+    res.end(content);
   };
   const json = (status, body) => send(status, 'application/json', JSON.stringify(body));
   try {
     const { pathname, searchParams } = new URL(req.url, 'http://localhost');
     if (req.method !== 'GET') return json(405, { error: 'Method not allowed.' });
-    if (Object.hasOwn(API, pathname)) return json(200, await API[pathname](searchParams));
+    if (Object.hasOwn(API, pathname)) {
+      if (!allowVisitor(visitorOf(req))) return await json(429, { error: 'Too many searches. Wait a minute and try again.' });
+      return await json(200, await API[pathname](searchParams));
+    }
     if (Object.hasOwn(FILES, pathname)) {
       const [file, type] = FILES[pathname];
-      return send(200, type, await readFile(new URL(`public/${file}`, import.meta.url)));
+      return await send(200, type, await readFile(new URL(`public/${file}`, import.meta.url)));
     }
     json(404, { error: 'Not found.' });
   } catch (error) {
     if (error instanceof BadRequest) return json(400, { error: error.message });
+    if (error instanceof BusyError) return json(503, { error: error.message });
     if (error instanceof SourceError) return json(502, { error: error.message });
     console.error(error);
     json(500, { error: 'Something went wrong.' });
   }
-}).listen(PORT, '127.0.0.1', () => console.log(`Open http://localhost:${PORT}`));
+});
+server.listen(PORT, HOST, () => console.log(`Open http://localhost:${PORT}`));
+// Hosts send this before each new version; finish current requests first.
+process.once('SIGTERM', () => server.close(() => process.exit(0)));
