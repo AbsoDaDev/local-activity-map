@@ -234,13 +234,22 @@ const SKIDDLE_CATEGORIES = {
   COMEDY: 'Comedy', KIDS: 'Family', BARPUB: 'Bars & pubs', SPORT: 'Sports',
 };
 
+// Advance ticket prices first, then the price on the door, then a typical one.
+function skiddlePrice({ ticketpricing, entryprice }, category) {
+  const pounds = (value) => (value ? `£${value.toFixed(2).replace('.00', '')}` : 'Free');
+  const [min, max] = [ticketpricing?.minPrice, ticketpricing?.maxPrice].map((value) => (value == null || value === '' ? NaN : Number(value)));
+  if (min >= 0 && (min || max)) return { gbp: min, label: max > min ? `${pounds(min)} to ${pounds(max)}` : pounds(min) };
+  const door = /\d+(?:\.\d+)?/.exec(entryprice ?? '')?.[0];
+  if (door != null) return { gbp: Number(door), label: pounds(Number(door)) };
+  return min === 0 ? { gbp: 0, label: 'Free' } : typicalPrice(category);
+}
+
 export function toSkiddleEvent(event) {
   const { venue = {}, openingtimes = {} } = event;
   const category = SKIDDLE_CATEGORIES[event.EventCode] ?? 'Other';
   const lat = Number(venue.latitude);
   const lon = Number(venue.longitude);
   const located = Boolean(lat || lon);
-  const amount = event.ticketPricing?.minPrice ?? /(\d+(?:\.\d+)?)/.exec(event.entryprice ?? '')?.[1];
   const date = (event.date ?? event.startdate ?? '').slice(0, 10);
   return finishEvent({
     id: `skiddle/${event.id}`,
@@ -255,7 +264,7 @@ export function toSkiddleEvent(event) {
     time: (openingtimes.doorsopen || event.startdate?.slice(11, 16) || '').slice(0, 5),
     status: String(event.cancelled) === '1' ? 'cancelled' : '',
     url: webUrl(event.link),
-    price: amount == null ? typicalPrice(category) : { gbp: Number(amount), label: Number(amount) ? `£${Number(amount).toFixed(2).replace('.00', '')}` : 'Free' },
+    price: skiddlePrice(event, category),
   });
 }
 
@@ -298,19 +307,7 @@ async function searchSkiddle({ lat, lon, km }, apiKey, filters) {
   const offsets = [100, 200, 300, 400].filter((offset) => offset < total);
   const rest = await Promise.all(offsets.map(page));
   const found = new Map([first, ...rest].flatMap(({ results }) => results ?? []).map((event) => [event.id, event]));
-  logFieldsOnce([...found.values()]);
   return { items: [...found.values()].map(toSkiddleEvent), unloaded: Math.max(total - found.size, 0) };
-}
-
-// Temporary: shows where Skiddle keeps ticket prices. Names only, no values.
-let logged = false;
-function logFieldsOnce(found) {
-  const event = found.find(({ entryprice }) => !entryprice);
-  if (logged || !event) return;
-  logged = true;
-  const names = (value) => Object.entries(value).map(([key, inner]) =>
-    (inner && typeof inner === 'object' && !Array.isArray(inner) ? `${key}{${Object.keys(inner)}}` : key));
-  console.log('Skiddle fields without entryprice:', names(event).join(' '));
 }
 
 // Festivals and exhibitions for the next 90 days, whatever dates were asked for, so each run's real end is known.
