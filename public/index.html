@@ -46,9 +46,10 @@
       <label>Day <input id="date" type="date" required></label>
       <label>Budget each (£) <input id="budget" type="number" min="0" max="10000" step="1" value="80" required></label>
       <label>From <input id="from" type="time" value="10:00" required></label>
-      <label>Until <input id="until" type="time" value="01:00" required></label>
+      <label>Until (optional) <input id="until" type="time"></label>
       <button type="submit">Make another plan</button>
     </form>
+    <p id="wants" hidden>What do you want to do? Pick any, or none for a mix.</p>
     <div id="filters" role="group" aria-label="Categories"></div>
     <div id="openings" hidden>
       <strong>Find current openings</strong>

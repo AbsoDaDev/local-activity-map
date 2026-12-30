@@ -4,15 +4,24 @@ const EVENTS = 'events';
 // early: how long before its start an event may begin.
 const SLOTS = [
   { label: 'Breakfast', from: 480, latest: 555, minutes: 45, least: 30, categories: ['Food'] },
-  { label: 'Morning', from: 600, latest: 690, minutes: 120, least: 60, early: 45, categories: [EVENTS, 'Museums & art', 'Attractions'] },
+  { label: 'Morning', from: 600, latest: 690, minutes: 120, least: 60, early: 45, categories: [EVENTS, 'Museums & art', 'Attractions', 'Markets'] },
   { label: 'Lunch', from: 750, latest: 840, minutes: 75, least: 45, categories: ['Food', 'Markets'] },
   { label: 'Afternoon', from: 855, latest: 960, minutes: 135, least: 60, categories: [EVENTS, 'Attractions', 'Museums & art', 'Sport & games', 'Markets'] },
   { label: 'Dinner', from: 1050, latest: 1200, minutes: 75, least: 45, categories: ['Food'] },
-  { label: 'Evening', from: 1170, latest: 1260, minutes: 150, least: 75, early: 45, categories: [EVENTS, 'Stage & screen', 'Live venues'] },
+  { label: 'Evening', from: 1170, latest: 1260, minutes: 150, least: 75, early: 45, categories: [EVENTS, 'Stage & screen', 'Live venues', 'Sport & games'] },
   { label: 'Late', from: 1350, latest: 1500, minutes: 90, least: 45, categories: [EVENTS, 'Clubs', 'Bars & pubs'] },
 ];
 const GAP = 30; // minutes between stops, also how late an event may start
 const DAY = 1440;
+// What people can ask for in a plan, and the place categories each covers.
+export const WANTS = {
+  Food: ['Food'],
+  Sightseeing: ['Attractions', 'Museums & art'],
+  Activities: ['Sport & games'],
+  Shows: ['Stage & screen', 'Live venues'],
+  Nightlife: ['Clubs', 'Bars & pubs'],
+  Markets: ['Markets'],
+};
 // Which place filter each kind of event belongs to.
 const EVENT_FILTER = {
   Music: 'Live venues', 'Arts & Theatre': 'Stage & screen', Comedy: 'Stage & screen', Film: 'Stage & screen',
@@ -41,14 +50,17 @@ function timing(item, slot, date) {
   return { arrive: at(date, start), leave: at(date, start + slot.minutes) };
 }
 
-// Fits the parts of the day into the chosen hours. An end at or before the start means the next day.
-function schedule({ from, until }, date, now) {
+const wants = (slot, picked) => !picked.size || slot.categories.some((category) => picked.has(category));
+
+// Fits the parts of the day into the chosen hours. An end at or before the start means the next day, and no end means as late as it goes.
+function schedule({ from, until }, { date, picked }, now) {
   const today = (now - at(date, 0)) / 60_000;
   const first = Math.max(minutesOf(from), Math.ceil(today / 15) * 15);
-  const end = minutesOf(until) + (minutesOf(until) <= minutesOf(from) ? DAY : 0);
+  const end = until ? minutesOf(until) + (minutesOf(until) <= minutesOf(from) ? DAY : 0) : Infinity;
   const slots = [];
   let free = first;
   for (const slot of SLOTS) {
+    if (!wants(slot, picked) && !slot.categories.includes(EVENTS)) continue;
     const start = Math.max(slot.from, slots.length ? free + GAP : free);
     const minutes = Math.min(slot.minutes, end - start);
     if (start > slot.latest || minutes < slot.least) continue;
@@ -110,9 +122,9 @@ function cheapest(slot, { items, picked, date, isOpen }) {
 
 export const planCost = (stops) => stops.reduce((sum, { item }) => sum + item.price.gbp, 0);
 
-// hours: { from: '10:00', until: '01:00' }
+// hours: { from: '10:00', until: '01:00' }, where until may be empty
 export function buildPlan(context, hours, now = new Date()) {
-  const upcoming = schedule(hours, context.date, now);
+  const upcoming = schedule(hours, context, now);
   let wanted = upcoming
     .map((slot) => ({ slot, least: cheapest(slot, context) }))
     .filter(({ least }) => least != null);
@@ -129,7 +141,7 @@ export function buildPlan(context, hours, now = new Date()) {
     const stop = choose(slot, stops, allowance, context);
     if (stop) stops.push(stop);
   });
-  const missing = upcoming.filter((slot) => !stops.some((stop) => stop.slot === slot)).map(({ label }) => label);
+  const missing = upcoming.filter((slot) => wants(slot, context.picked) && !stops.some((stop) => stop.slot === slot)).map(({ label }) => label);
   return { stops, missing };
 }
 

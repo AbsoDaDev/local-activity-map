@@ -1,5 +1,5 @@
 /* global L */
-import { buildPlan, metresBetween, planCost, swapStop } from './plan.js';
+import { WANTS, buildPlan, metresBetween, planCost, swapStop } from './plan.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE = 60;
@@ -157,7 +157,7 @@ async function makePlan() {
   render();
   const { stops } = state.plan;
   if (state.view === 'plan' && stops.length) {
-    map.fitBounds(L.latLngBounds(stops.map(({ item }) => [item.lat, item.lon])), { padding: [50, 50], maxZoom: 16 });
+    map.fitBounds(L.latLngBounds(stops.map(({ item }) => [item.lat, item.lon])), { padding: [50, 50], maxZoom: 16, animate: false });
   }
 }
 
@@ -347,8 +347,8 @@ function renderRoute(stops) {
 }
 
 function planStatus({ stops, missing, context, note }) {
-  const left = missing.length ? ` Nothing open fits your budget and filters for: ${missing.join(', ').toLowerCase()}.` : '';
-  if (!stops.length) return left.trim() || 'Nothing fits between those times. Pick a longer stretch or a later day.';
+  const left = missing.length ? ` Nothing open fits your budget and choices for: ${missing.join(', ').toLowerCase()}.` : '';
+  if (!stops.length) return left.trim() || 'Nothing fits between those times. Pick a longer stretch, a later day or more things to do.';
   return `About £${Math.round(planCost(stops))} of your £${context.budget} each, not counting travel.${left} ${note}`.trim();
 }
 
@@ -374,7 +374,28 @@ function renderMarkers(items) {
   }
 }
 
-function renderFilters(items) {
+// choices: [label, categories it covers, count]
+function renderFilters(choices) {
+  $('filters').replaceChildren(...choices.map(([label, categories, count]) => {
+    const on = categories.every((category) => state.picked.has(category));
+    const button = el('button', '', { type: 'button' });
+    const dot = el('i');
+    dot.style.background = COLOURS[categories[0]] ?? COLOURS.Other;
+    button.append(dot, [label, count].filter(Boolean).join(' '));
+    button.dataset.label = label;
+    button.setAttribute('aria-pressed', on);
+    button.onclick = () => {
+      for (const category of categories) state.picked[on ? 'delete' : 'add'](category);
+      state.shown = PAGE;
+      if (state.view === 'plan') makePlan();
+      else render();
+      document.querySelector(`#filters [data-label="${CSS.escape(label)}"]`)?.focus();
+    };
+    return button;
+  }));
+}
+
+function categoryChoices(items) {
   const counts = new Map();
   const add = (category) => counts.set(category, (counts.get(category) ?? 0) + 1);
   for (const { category, limited } of items) {
@@ -382,22 +403,7 @@ function renderFilters(items) {
     if (limited) add(LIMITED);
   }
   const known = Object.keys(COLOURS);
-  $('filters').replaceChildren(...[...counts].sort((a, b) => known.indexOf(a[0]) - known.indexOf(b[0])).map(([category, count]) => {
-    const button = el('button', '', { type: 'button' });
-    const dot = el('i');
-    dot.style.background = COLOURS[category] ?? COLOURS.Other;
-    button.append(dot, `${category} ${count}`);
-    button.dataset.category = category;
-    button.setAttribute('aria-pressed', state.picked.has(category));
-    button.onclick = () => {
-      if (!state.picked.delete(category)) state.picked.add(category);
-      state.shown = PAGE;
-      if (state.view === 'plan') makePlan();
-      else render();
-      document.querySelector(`#filters [data-category="${CSS.escape(category)}"]`)?.focus();
-    };
-    return button;
-  }));
+  return [...counts].sort((a, b) => known.indexOf(a[0]) - known.indexOf(b[0])).map(([category, count]) => [category, [category], count]);
 }
 
 // Links to sites that list real, current volunteer roles.
@@ -444,13 +450,13 @@ function render() {
   $('openings').hidden = state.view !== 'volunteer';
   renderOpenings();
   $('planner').hidden = !planning;
-  $('filters').classList.toggle('strip', planning);
+  $('wants').hidden = !planning;
   $('days').hidden = state.view !== 'events';
   $('open').hidden = state.view !== 'places';
   $('openat').hidden = state.view !== 'places' || $('open').value !== 'at';
   $('sort').options[0].text = state.view === 'events' ? 'Limited-time first' : 'Nearest first';
   $('sort').options[1].hidden = state.view !== 'events';
-  renderFilters(current.items);
+  renderFilters(planning ? Object.entries(WANTS) : categoryChoices(current.items));
   if (planning) {
     const stops = state.plan?.stops ?? [];
     renderList([]);

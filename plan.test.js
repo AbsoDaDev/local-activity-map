@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPlan, planCost, swapStop } from './public/plan.js';
+import { WANTS, buildPlan, planCost, swapStop } from './public/plan.js';
 
 let id = 0;
 const place = (category, gbp, extra = {}) => ({
@@ -81,4 +81,20 @@ test('chosen hours decide which parts of the day are planned', () => {
   assert.deepEqual(plan('13:00', '18:00'), ['Lunch', 'Afternoon']);
   assert.deepEqual(plan('08:00', '12:00'), ['Breakfast', 'Morning']);
   assert.deepEqual(plan('22:00', '02:00'), ['Late']);
+});
+
+test('without an end time the plan runs into the night', () => {
+  const plan = (from) => labels(buildPlan(context(everything(), 500), { from, until: '' }, before));
+  assert.deepEqual(plan('10:00'), labels(buildPlan(context(everything(), 500), ALL_DAY, before)));
+  assert.deepEqual(plan('20:00'), ['Dinner', 'Late']);
+});
+
+test('only plans what was asked for, and does not report the rest as missing', () => {
+  const items = [...everything(), place('Sport & games', 5), place('Sport & games', 6), place('Markets', 5), place('Live venues', 5)];
+  for (const [want, categories] of Object.entries(WANTS)) {
+    const { stops, missing } = buildPlan(context(items, 500, { picked: new Set(categories) }), ALL_DAY, before);
+    assert.ok(stops.length, want);
+    assert.ok(stops.every(({ item }) => categories.includes(item.category)), want);
+    if (want === 'Food') assert.deepEqual([labels({ stops }), missing], [['Lunch', 'Dinner'], []]);
+  }
 });
