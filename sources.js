@@ -137,7 +137,9 @@ export async function findLocation(query) {
   if (saved) return saved;
   return locations(query.toLowerCase(), () => lookupQueue(async () => {
     const params = new URLSearchParams({ q: query, limit: '1', lang: 'en' });
-    const { features } = await getJson('Place search', `https://photon.komoot.io/api/?${params}`);
+    const { features } = await getJson('Place search', `https://photon.komoot.io/api/?${params}`).catch(() => {
+      throw new SourceError('AbsoExplore covers London for now. Try an area or station, like Camden Town.');
+    });
     return features?.length ? toLocation(features[0]) : null;
   }));
 }

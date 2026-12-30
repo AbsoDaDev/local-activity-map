@@ -28,6 +28,7 @@ const HEADERS = {
 const KEYS = { ticketmaster: process.env.TICKETMASTER_API_KEY, skiddle: process.env.SKIDDLE_API_KEY };
 const FILES = {
   '/': ['index.html', 'text/html'],
+  '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/app.js': ['app.js', 'text/javascript'],
   '/plan.js': ['plan.js', 'text/javascript'],
   '/style.css': ['style.css', 'text/css'],

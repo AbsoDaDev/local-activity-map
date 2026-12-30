@@ -1,6 +1,6 @@
-# Local activity map
+# AbsoExplore
 
-Search any city, area or address and see what there is to do nearby, on a map and in a list.
+See what there is to do around you, on a map and in a list. Starting with London: https://absoexplore.com
 
 This is a personal, non-commercial project in development.
 
