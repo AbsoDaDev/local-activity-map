@@ -39,11 +39,14 @@
     <div id="options">
       <select id="sort" aria-label="Sort by"><option value="">Nearest first</option><option value="soon">Soonest first</option><option value="low">Cheapest first</option><option value="high">Most expensive first</option></select>
       <select id="days" aria-label="Event dates"><option value="1">Next 24 hours</option><option value="7" selected>Next 7 days</option><option value="30">Next 30 days</option></select>
+      <select id="open" aria-label="Opening hours"><option value="">Open or closed</option><option value="now">Open now</option><option value="at">Open at a set time</option></select>
+      <input id="openat" type="datetime-local" aria-label="Open at" hidden>
     </div>
     <form id="planner" hidden>
       <label>Day <input id="date" type="date" required></label>
-      <label>When <select id="part"><option value="all">Whole day</option><option value="day">Daytime</option><option value="evening">Evening</option></select></label>
       <label>Budget each (£) <input id="budget" type="number" min="0" max="10000" step="1" value="80" required></label>
+      <label>From <input id="from" type="time" value="10:00" required></label>
+      <label>Until <input id="until" type="time" value="01:00" required></label>
       <button type="submit">Make another plan</button>
     </form>
     <div id="filters" role="group" aria-label="Categories"></div>

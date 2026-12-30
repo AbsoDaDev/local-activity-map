@@ -24,6 +24,7 @@ const state = {
   volunteer: empty(), // loaded together with places
   picked: new Set(), // categories to show; empty means all
   shown: PAGE,
+  open: null, // { at, by: Map of item id to true, false or null } while showing only open places
   plan: null, // { stops, missing, context, rejected, note } once built
 };
 const requests = {};
@@ -103,6 +104,30 @@ function makeIsOpen(area) {
   };
 }
 
+// Works out which of the loaded places are open at the chosen time.
+async function checkOpen() {
+  const choice = $('open').value;
+  $('openat').hidden = choice !== 'at';
+  const at = choice === 'at' ? new Date($('openat').value) : new Date();
+  const signal = begin('open');
+  state.open = null;
+  state.shown = PAGE;
+  if (!choice || Number.isNaN(at.getTime()) || state.places.loading) return render();
+  setStatus('Checking opening hours…');
+  try {
+    await loadHoursLibrary();
+    if (signal.aborted) return;
+    const isOpen = makeIsOpen(state.area);
+    state.open = { at, by: new Map(state.places.items.map((item) => [item.id, isOpen(item, at, new Date(at.getTime() + 60_000))])) };
+    render();
+  } catch (error) {
+    if (signal.aborted) return;
+    $('open').value = '';
+    render();
+    setStatus(error.message, true);
+  }
+}
+
 async function makePlan() {
   const budget = $('budget').valueAsNumber;
   const date = $('date').value;
@@ -124,7 +149,7 @@ async function makePlan() {
       date, budget, centre: area, picked: new Set(state.picked), isOpen: makeIsOpen(area), random: Math.random,
     };
     const note = events.error ? 'Events could not be checked, so none are included.' : events.needsKey ? 'Live events are left out until an events key is added.' : '';
-    state.plan = { ...buildPlan(context, $('part').value), context, rejected: new Set(), note };
+    state.plan = { ...buildPlan(context, { from: $('from').value, until: $('until').value }), context, rejected: new Set(), note };
   } catch (error) {
     if (signal.aborted) return;
     state.plan = { stops: [], missing: [], error: error.message };
@@ -172,6 +197,7 @@ async function load(kind) {
     if (signal.aborted) return;
     store(kind, { error: error.message });
   }
+  if (kind === 'places') await checkOpen();
   if (kind === 'places' && state.view === 'plan') return makePlan();
   render();
 }
@@ -231,14 +257,23 @@ function details(item) {
   return [eventDate(item), item.venue, changed && changed[0].toUpperCase() + changed.slice(1)];
 }
 
-function link(item) {
-  if (!item.url) return '';
-  return el('a', item.date == null ? 'Website' : 'Details and tickets', { href: item.url, target: '_blank', rel: 'noopener noreferrer' });
+const link = (text, href) => el('a', text, { href, target: '_blank', rel: 'noopener noreferrer' });
+
+function links(item) {
+  if (item.date != null) return item.url ? [link('Details and tickets', item.url)] : [];
+  // Uses the place's own position, never what the visitor searched for.
+  const search = encodeURIComponent([item.name, item.address].filter(Boolean).join(' '));
+  const google = `https://www.google.com/maps/search/${search}/@${item.lat},${item.lon},17z`;
+  if (item.volunteer) {
+    return [item.url ? link('Apply here', item.url) : link('Find contact details on Google', google)];
+  }
+  const hours = link('Check hours on Google', google);
+  return item.url ? [link('Website', item.url), hours] : [hours];
 }
 
 function popup(item) {
   const box = el('div');
-  box.append(el('strong', item.name), ...[limitedLabel(item), item.price.label, ...details(item)].filter(Boolean).map((text) => el('span', text)), link(item));
+  box.append(el('strong', item.name), ...[limitedLabel(item), item.price.label, ...details(item)].filter(Boolean).map((text) => el('span', text)), ...links(item));
   return box;
 }
 
@@ -256,7 +291,7 @@ function renderList(items) {
     name.onclick = () => focusItem(item);
     row.append(name, el('span', distance(item.metres), { className: 'aside' }));
     const text = el('p', [item.price.label, ...details(item)].filter(Boolean).join(' · '));
-    if (item.url) text.append(' · ', link(item));
+    for (const anchor of links(item)) text.append(' · ', anchor);
     if (item.limited) text.prepend(el('span', limitedLabel(item), { className: 'limited' }), ' ');
     row.append(text);
     return row;
@@ -282,7 +317,7 @@ function renderStops(stops) {
     again.onclick = () => swap(index);
     const text = el('p', [item.category, item.venue ?? item.address].filter(Boolean).join(' · '));
     if (item.limited) text.prepend(el('span', limitedLabel(item), { className: 'limited' }), ' ');
-    if (item.url) text.append(' · ', link(item));
+    for (const anchor of links(item)) text.append(' · ', anchor);
     const warnings = [
       !hoursKnown && 'Opening hours not confirmed',
       ['Stage & screen', 'Live venues'].includes(item.category) && 'Check what’s on and book',
@@ -313,7 +348,7 @@ function renderRoute(stops) {
 
 function planStatus({ stops, missing, context, note }) {
   const left = missing.length ? ` Nothing open fits your budget and filters for: ${missing.join(', ').toLowerCase()}.` : '';
-  if (!stops.length) return left.trim() || 'That part of the day has already passed. Pick a later day.';
+  if (!stops.length) return left.trim() || 'Nothing fits between those times. Pick a longer stretch or a later day.';
   return `About £${Math.round(planCost(stops))} of your £${context.budget} each, not counting travel.${left} ${note}`.trim();
 }
 
@@ -375,15 +410,22 @@ function renderOpenings() {
   document.querySelector('#openings p').replaceChildren(...sites.flatMap(([text, href]) => [el('a', text, { href, target: '_blank', rel: 'noopener noreferrer' }), ' ']));
 }
 
+const inPicked = (item) => !state.picked.size || state.picked.has(item.category) || (item.limited && state.picked.has(LIMITED));
+
 function statusText({ items, unloaded, loading, needsKey, warning }, visible) {
   if (loading) return `Loading ${state.view === 'volunteer' ? 'local groups' : state.view}…`;
   if (state.view === 'volunteer') {
     return items.length
-      ? `${visible.length.toLocaleString()} charities and community groups nearby. Many rely on volunteers, but contact them to ask what they need.`
+      ? `${visible.length.toLocaleString()} charities and community groups nearby. “Apply here” opens the group’s own website. Not every group needs people right now.`
       : 'No charities or community groups are mapped here. Try a larger distance.';
   }
   if (needsKey) return 'Events, including limited-time ones, are not connected yet. Add a Skiddle key (festivals, exhibitions, club nights), a Ticketmaster key (big shows) or both. The README explains how.';
   if (!items.length) return `No ${state.view} found here. Try a larger distance${state.view === 'events' ? ' or more days' : ''}.`;
+  if (state.open && state.view === 'places') {
+    const when = state.open.at.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const unknown = items.filter((item) => inPicked(item) && state.open.by.get(item.id) === null).length;
+    return `${visible.length.toLocaleString()} places listed as open on ${when}. ${unknown.toLocaleString()} more have no clear hours, so they are hidden.`;
+  }
   const count = `${visible.length.toLocaleString()} ${state.view}`;
   const more = unloaded ? `. ${unloaded.toLocaleString()} later listings are not shown, so pick fewer days or a smaller distance to see everything` : '';
   return `${count} near ${state.area.name}${more}${warning ? `. ${warning}` : ''}`;
@@ -404,6 +446,8 @@ function render() {
   $('planner').hidden = !planning;
   $('filters').classList.toggle('strip', planning);
   $('days').hidden = state.view !== 'events';
+  $('open').hidden = state.view !== 'places';
+  $('openat').hidden = state.view !== 'places' || $('open').value !== 'at';
   $('sort').options[0].text = state.view === 'events' ? 'Limited-time first' : 'Nearest first';
   $('sort').options[1].hidden = state.view !== 'events';
   renderFilters(current.items);
@@ -415,7 +459,7 @@ function render() {
     const error = current.error || state.plan?.error;
     return setStatus(error || (state.plan ? planStatus(state.plan) : 'Planning your day…'), Boolean(error));
   }
-  const visible = sorted(current.items.filter((item) => !state.picked.size || state.picked.has(item.category) || (item.limited && state.picked.has(LIMITED))));
+  const visible = sorted(current.items.filter((item) => inPicked(item) && (!state.open || state.view !== 'places' || state.open.by.get(item.id))));
   renderStops([]);
   renderList(visible);
   renderMarkers(visible);
@@ -444,6 +488,7 @@ for (const button of document.querySelectorAll('[data-view]')) {
     else render();
   };
 }
+for (const id of ['open', 'openat']) $(id).onchange = () => state.area && checkOpen();
 $('sort').onchange = () => {
   state.shown = PAGE;
   if (state.area) render();
@@ -452,11 +497,12 @@ $('planner').onsubmit = (event) => {
   event.preventDefault();
   makePlan();
 };
-for (const id of ['date', 'part', 'budget']) $(id).onchange = makePlan;
+for (const id of ['date', 'from', 'until', 'budget']) $(id).onchange = makePlan;
 const tomorrow = new Date();
 $('date').min = localDate(tomorrow);
 tomorrow.setDate(tomorrow.getDate() + 1);
 $('date').value = localDate(tomorrow);
+$('openat').value = `${localDate(new Date())}T19:00`;
 $('locate').onclick = () => {
   setStatus('Finding your location…');
   navigator.geolocation.getCurrentPosition(

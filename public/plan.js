@@ -1,14 +1,18 @@
 // Builds a day plan. No page or network code, so it can be tested on its own.
 const EVENTS = 'events';
-// early: how many minutes before the usual start an event may begin.
+// Times are minutes after midnight. from: usual start. latest: last sensible start. minutes: usual length. least: shortest worthwhile visit.
+// early: how long before its start an event may begin.
 const SLOTS = [
-  { label: 'Morning', part: 'day', from: '10:00', minutes: 120, early: 45, categories: [EVENTS, 'Museums & art', 'Attractions'] },
-  { label: 'Lunch', part: 'day', from: '12:30', minutes: 75, categories: ['Food', 'Markets'] },
-  { label: 'Afternoon', part: 'day', from: '14:15', minutes: 135, categories: [EVENTS, 'Attractions', 'Museums & art', 'Sport & games', 'Markets'] },
-  { label: 'Dinner', part: 'evening', from: '17:30', minutes: 75, categories: ['Food'] },
-  { label: 'Evening', part: 'evening', from: '19:30', minutes: 150, early: 45, categories: [EVENTS, 'Stage & screen', 'Live venues'] },
-  { label: 'Late', part: 'evening', from: '22:30', minutes: 90, categories: [EVENTS, 'Clubs', 'Bars & pubs'] },
+  { label: 'Breakfast', from: 480, latest: 555, minutes: 45, least: 30, categories: ['Food'] },
+  { label: 'Morning', from: 600, latest: 690, minutes: 120, least: 60, early: 45, categories: [EVENTS, 'Museums & art', 'Attractions'] },
+  { label: 'Lunch', from: 750, latest: 840, minutes: 75, least: 45, categories: ['Food', 'Markets'] },
+  { label: 'Afternoon', from: 855, latest: 960, minutes: 135, least: 60, categories: [EVENTS, 'Attractions', 'Museums & art', 'Sport & games', 'Markets'] },
+  { label: 'Dinner', from: 1050, latest: 1200, minutes: 75, least: 45, categories: ['Food'] },
+  { label: 'Evening', from: 1170, latest: 1260, minutes: 150, least: 75, early: 45, categories: [EVENTS, 'Stage & screen', 'Live venues'] },
+  { label: 'Late', from: 1350, latest: 1500, minutes: 90, least: 45, categories: [EVENTS, 'Clubs', 'Bars & pubs'] },
 ];
+const GAP = 30; // minutes between stops, also how late an event may start
+const DAY = 1440;
 // Which place filter each kind of event belongs to.
 const EVENT_FILTER = {
   Music: 'Live venues', 'Arts & Theatre': 'Stage & screen', Comedy: 'Stage & screen', Film: 'Stage & screen',
@@ -24,18 +28,41 @@ export function metresBetween(a, b) {
   return Math.hypot(x, y) * 6_371_000;
 }
 
-function timing(item, slot, date) {
-  const arrive = new Date(`${date}T${item.time ?? slot.from}`);
-  return { arrive, leave: new Date(arrive.getTime() + slot.minutes * 60_000) };
+const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+
+function at(date, minutes) {
+  const result = new Date(`${date}T00:00`);
+  result.setMinutes(minutes);
+  return result;
 }
 
-const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+function timing(item, slot, date) {
+  const start = item.time ? minutesOf(item.time) : slot.start;
+  return { arrive: at(date, start), leave: at(date, start + slot.minutes) };
+}
+
+// Fits the parts of the day into the chosen hours. An end at or before the start means the next day.
+function schedule({ from, until }, date, now) {
+  const today = (now - at(date, 0)) / 60_000;
+  const first = Math.max(minutesOf(from), Math.ceil(today / 15) * 15);
+  const end = minutesOf(until) + (minutesOf(until) <= minutesOf(from) ? DAY : 0);
+  const slots = [];
+  let free = first;
+  for (const slot of SLOTS) {
+    const start = Math.max(slot.from, slots.length ? free + GAP : free);
+    const minutes = Math.min(slot.minutes, end - start);
+    if (start > slot.latest || minutes < slot.least) continue;
+    slots.push({ ...slot, start, minutes, earliest: Math.max(free, start - (slot.early ?? 0)), end });
+    free = start + minutes;
+  }
+  return slots;
+}
 
 function suits(item, slot, picked) {
   if (item.price.gbp == null || item.lat == null) return false;
   if (item.time != null) {
-    const late = minutesOf(item.time) - minutesOf(slot.from);
-    return slot.categories.includes(EVENTS) && late >= -(slot.early ?? 0) && late <= 30
+    const start = minutesOf(item.time);
+    return slot.categories.includes(EVENTS) && start >= slot.earliest && start <= slot.start + GAP && start + slot.minutes <= slot.end
       && !['cancelled', 'postponed'].includes(item.status)
       && (!picked.size || picked.has(EVENT_FILTER[item.category] ?? item.category));
   }
@@ -60,7 +87,7 @@ function score(item, from, others, random) {
 function choose(slot, stops, allowance, context, excluded = new Set()) {
   const { centre, date, isOpen, random } = context;
   const others = stops.map(({ item }) => item);
-  const before = stops.filter((stop) => SLOTS.indexOf(stop.slot) < SLOTS.indexOf(slot)).at(-1);
+  const before = stops.filter((stop) => stop.slot.start < slot.start).at(-1);
   const ranked = context.items
     .filter((item) => suits(item, slot, context.picked) && item.price.gbp <= allowance
       && !excluded.has(item.id) && !others.some(({ name }) => name === item.name))
@@ -83,8 +110,9 @@ function cheapest(slot, { items, picked, date, isOpen }) {
 
 export const planCost = (stops) => stops.reduce((sum, { item }) => sum + item.price.gbp, 0);
 
-export function buildPlan(context, part, now = new Date()) {
-  const upcoming = SLOTS.filter((slot) => (part === 'all' || slot.part === part) && timing({}, slot, context.date).arrive > now);
+// hours: { from: '10:00', until: '01:00' }
+export function buildPlan(context, hours, now = new Date()) {
+  const upcoming = schedule(hours, context.date, now);
   let wanted = upcoming
     .map((slot) => ({ slot, least: cheapest(slot, context) }))
     .filter(({ least }) => least != null);
