@@ -63,7 +63,7 @@ const API = {
       throw new BadRequest('Invalid dates.');
     }
     const area = readArea(params);
-    return await getEvents({ ...area, days, date }, KEYS) ?? { needsKey: true, items: [], total: 0 };
+    return await getEvents({ ...area, days, date }, KEYS) ?? { needsKey: true, items: [] };
   },
 };
 

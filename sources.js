@@ -49,7 +49,7 @@ const PLACES_URL = 'https://overpass.private.coffee/api/interpreter';
 const MINUTE = 60_000;
 const locations = createCache({ max: 500, ttlMs: 24 * 60 * MINUTE });
 const places = createCache({ max: 20, ttlMs: 6 * 60 * MINUTE }); // several megabytes each in big cities
-const events = createCache({ max: 60, ttlMs: 15 * MINUTE });
+const events = createCache({ max: 60, ttlMs: 30 * MINUTE });
 const exchangeRates = createCache({ max: 1, ttlMs: 12 * 60 * MINUTE });
 
 // Nominatim's rules allow at most one request per second.
@@ -182,13 +182,28 @@ export async function getPlaces(area) {
 }
 
 // Festivals, pop-ups and runs that end soon, as opposed to ordinary dated events.
-function isLimited({ name, category, date, endDate }) {
+function isLimited({ name, category, date, endDate, endUnknown }) {
   if (category === 'Festivals' || /pop-?up|limited[- ]time|one night only|last chance|farewell/i.test(name)) return true;
-  return endDate > date && Date.parse(endDate) - Date.now() < 90 * 86_400_000;
+  return !endUnknown && endDate > date && Date.parse(endDate) - Date.now() < 90 * 86_400_000;
 }
 
-function finishEvent(event) {
+export function finishEvent(event) {
   return { ...event, limited: isLimited(event) };
+}
+
+// Sellers list a run as one entry per day. Joins them, keeping the first entry and every date.
+export function joinRuns(items) {
+  const runs = new Map();
+  for (const item of items.toSorted(byStart)) {
+    const key = eventKey(item, item.venue);
+    const run = runs.get(key);
+    if (!run) runs.set(key, { ...item, dates: [item.date] });
+    else {
+      if (!run.dates.includes(item.date)) run.dates.push(item.date);
+      if (item.endDate > run.endDate) run.endDate = item.endDate;
+    }
+  }
+  return [...runs.values()];
 }
 
 export function toEvent(event, rates = {}) {
@@ -225,7 +240,7 @@ export function toSkiddleEvent(event) {
   const lat = Number(venue.latitude);
   const lon = Number(venue.longitude);
   const located = Boolean(lat || lon);
-  const amount = /^£?\s?(\d+(?:\.\d+)?)/.exec(event.entryprice ?? '')?.[1];
+  const amount = event.ticketPricing?.minPrice ?? /(\d+(?:\.\d+)?)/.exec(event.entryprice ?? '')?.[1];
   const date = (event.date ?? event.startdate ?? '').slice(0, 10);
   return finishEvent({
     id: `skiddle/${event.id}`,
@@ -240,7 +255,7 @@ export function toSkiddleEvent(event) {
     time: (openingtimes.doorsopen || event.startdate?.slice(11, 16) || '').slice(0, 5),
     status: String(event.cancelled) === '1' ? 'cancelled' : '',
     url: webUrl(event.link),
-    price: amount == null ? typicalPrice(category) : { gbp: Number(amount), label: Number(amount) ? `£${amount}` : 'Free' },
+    price: amount == null ? typicalPrice(category) : { gbp: Number(amount), label: Number(amount) ? `£${Number(amount).toFixed(2).replace('.00', '')}` : 'Free' },
   });
 }
 
@@ -265,39 +280,98 @@ function getTicketmaster({ lat, lon, km, days, date }, apiKey) {
     const foreign = found.some(({ priceRanges }) => priceRanges?.some(({ currency }) => currency !== 'GBP'));
     // Without rates, foreign prices still show; they just cannot be compared.
     const rates = foreign ? await getRates().catch(() => ({})) : {};
-    const items = found.map((event) => toEvent(event, rates));
-    return { items, total: data.page?.totalElements ?? items.length };
+    const items = joinRepeats(found.map((event) => toEvent(event, rates)));
+    return { items, unloaded: Math.max((data.page?.totalElements ?? 0) - found.length, 0) };
   }));
 }
 
-function getSkiddle({ lat, lon, km, days, date }, apiKey) {
-  return events(`skiddle:${lat},${lon},${km},${date ?? days}`, () => eventsQueue(async () => {
-    const day = (ms) => new Date(ms).toISOString().slice(0, 10);
-    const search = (extra) => getJson('Skiddle', `https://www.skiddle.com/api/v1/events/search/?${new URLSearchParams({
-      api_key: apiKey,
-      latitude: lat,
-      longitude: lon,
-      radius: Math.ceil(km / 1.609), // miles
-      minDate: date ?? day(Date.now()),
-      maxDate: date ?? day(Date.now() + days * 86_400_000),
-      limit: 100,
-      ...extra,
-    })}`);
-    // Ask for festivals and exhibitions by name so busy areas cannot crowd them out.
-    const [all, ...limited] = await Promise.all([{}, { eventcode: 'FEST' }, { eventcode: 'EXHIB' }].map(search));
-    const found = new Map([...limited, all].flatMap(({ results }) => results ?? []).map((event) => [event.id, event]));
-    return { items: [...found.values()].map(toSkiddleEvent), total: Math.max(Number(all.totalcount) || 0, found.size) };
-  }));
+const DAY = 86_400_000;
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+// Loads up to five pages of 100.
+async function searchSkiddle({ lat, lon, km }, apiKey, filters) {
+  const page = (offset) => eventsQueue(() => getJson('Skiddle', `https://www.skiddle.com/api/v1/events/search/?${new URLSearchParams({
+    api_key: apiKey, latitude: lat, longitude: lon, radius: Math.ceil(km / 1.609), limit: 100, offset, ...filters,
+  })}`));
+  const first = await page(0);
+  const total = Number(first.totalcount) || 0;
+  const offsets = [100, 200, 300, 400].filter((offset) => offset < total);
+  const rest = await Promise.all(offsets.map(page));
+  const found = new Map([first, ...rest].flatMap(({ results }) => results ?? []).map((event) => [event.id, event]));
+  logFieldsOnce([...found.values()]);
+  return { items: [...found.values()].map(toSkiddleEvent), unloaded: Math.max(total - found.size, 0) };
 }
+
+// Temporary: shows where Skiddle keeps ticket prices. Names only, no values.
+let logged = false;
+function logFieldsOnce(found) {
+  const event = found.find(({ entryprice }) => !entryprice);
+  if (logged || !event) return;
+  logged = true;
+  const names = (value) => Object.entries(value).map(([key, inner]) =>
+    (inner && typeof inner === 'object' && !Array.isArray(inner) ? `${key}{${Object.keys(inner)}}` : key));
+  console.log('Skiddle fields without entryprice:', names(event).join(' '));
+}
+
+// Festivals and exhibitions for the next 90 days, whatever dates were asked for, so each run's real end is known.
+const LIMITED_CODES = ['FEST', 'EXHIB'];
+function getSkiddleRuns(area, apiKey) {
+  return events(`runs:${area.lat},${area.lon},${area.km}`, async () => {
+    const filters = { minDate: isoDay(Date.now()), maxDate: isoDay(Date.now() + 90 * DAY) };
+    const lists = await Promise.all(LIMITED_CODES.map((eventcode) => searchSkiddle(area, apiKey, { ...filters, eventcode })));
+    return lists.flatMap(({ items, unloaded }) => {
+      // Anything still going near the last date loaded may carry on past it.
+      const last = unloaded ? items.map(({ date }) => date).sort().at(-1) : filters.maxDate;
+      const certainBefore = isoDay(Date.parse(last) - 2 * DAY);
+      return joinRuns(items).map((run) => ({ ...run, endUnknown: run.dates.length > 1 && run.endDate >= certainBefore }));
+    });
+  });
+}
+
+// Several dates of one show, where the last one loaded may not be the last there is.
+export function joinRepeats(items) {
+  return joinRuns(items).map((item) => (item.dates.length > 1 ? { ...item, endDate: item.date } : item));
+}
+
+// The runs open between two days. A run already under way counts from the first of those days.
+export function runsBetween(runs, from, to) {
+  return runs.flatMap((run) => {
+    const oneEntry = run.dates.length === 1;
+    const date = oneEntry && run.date < from && run.endDate >= from ? from : run.dates.find((day) => day >= from);
+    if (!date || date > to) return [];
+    const event = finishEvent({ ...run, date });
+    const lastDay = run.dates.length > 1 && !run.endUnknown && date === run.endDate;
+    return [{ ...event, limited: event.limited || lastDay }];
+  });
+}
+
+function getSkiddle(area, apiKey) {
+  const { lat, lon, km, days, date } = area;
+  return events(`skiddle:${lat},${lon},${km},${date ?? days}`, async () => {
+    const from = date ?? isoDay(Date.now());
+    const to = date ?? isoDay(Date.now() + days * DAY);
+    const [all, runs] = await Promise.all([
+      searchSkiddle(area, apiKey, { minDate: from, maxDate: to }),
+      getSkiddleRuns(area, apiKey),
+    ]);
+    const limited = runsBetween(runs, from, to);
+    const inRuns = new Set(limited.map(({ name, venue }) => eventKey({ name }, venue)));
+    const others = joinRepeats(all.items).filter((item) => !inRuns.has(eventKey(item, item.venue)));
+    return { items: [...limited, ...others], unloaded: all.unloaded };
+  });
+}
+
+const eventKey = ({ name }, ...rest) => [name, ...rest].join('|').toLowerCase().replace(/[^a-z0-9|]/g, '');
+const byStart = (a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`);
 
 // The same show is often sold in several places.
 export function mergeEvents(lists) {
   const seen = new Map();
   for (const event of lists.flat()) {
-    const key = [event.name, event.venue, event.date].join('|').toLowerCase().replace(/[^a-z0-9|]/g, '');
+    const key = eventKey(event, event.venue, event.date);
     if (!seen.has(key)) seen.set(key, event);
   }
-  return [...seen.values()].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  return [...seen.values()].sort(byStart);
 }
 
 // Pass days for a rolling window from now, or date for one calendar day at the venue.
@@ -310,6 +384,6 @@ export async function getEvents(area, { ticketmaster, skiddle }) {
   const failed = results.find(({ status }) => status === 'rejected')?.reason;
   if (!loaded.length) throw failed;
   const items = mergeEvents(loaded.map((source) => source.items));
-  const unloaded = loaded.reduce((sum, source) => sum + source.total - source.items.length, 0);
-  return { items, total: items.length + unloaded, warning: failed?.message ?? '' };
+  const unloaded = loaded.reduce((sum, source) => sum + source.unloaded, 0);
+  return { items, unloaded, warning: failed?.message ?? '' };
 }

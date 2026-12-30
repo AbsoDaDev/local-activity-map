@@ -15,7 +15,7 @@ const COLOURS = {
   'Community gardens': '#3c7d15', 'Animal shelters': '#7a4a24', Other: '#5a5560',
 };
 
-const empty = () => ({ items: [], total: 0, loading: false, error: '', needsKey: false });
+const empty = () => ({ items: [], unloaded: 0, loading: false, error: '', needsKey: false });
 const state = {
   area: null, // { name, lat, lon, address? }
   view: 'places',
@@ -207,15 +207,17 @@ async function search(query) {
 const localDate = (date) => date.toLocaleDateString('sv-SE'); // YYYY-MM-DD
 const shortDay = (date) => new Date(`${date}T12:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 
-function eventDate({ date, endDate, time }) {
+function eventDate({ date, endDate, time, dates = [], limited }) {
   if (!date) return 'Date to be confirmed';
+  const later = dates.filter((day) => day > date).length;
+  if (later && !limited) return `${shortDay(date)}, ${time} and ${later} more ${later === 1 ? 'date' : 'dates'}`;
   if (endDate > date) return date <= localDate(new Date()) ? 'On now' : `Starts ${shortDay(date)}`;
   return time ? `${shortDay(date)}, ${time}` : shortDay(date);
 }
 
-function limitedLabel({ date, endDate, limited }) {
+function limitedLabel({ date, endDate, endUnknown, limited }) {
   if (!limited) return '';
-  if (!(endDate > date)) return LIMITED;
+  if (endUnknown || !(endDate > date)) return LIMITED;
   const days = Math.round((Date.parse(endDate) - Date.parse(localDate(new Date()))) / 86_400_000);
   const left = days < 1 ? 'last day' : days === 1 ? '1 day left' : `${days} days left`;
   return `Ends ${shortDay(endDate)}, ${left}`;
@@ -373,7 +375,7 @@ function renderOpenings() {
   document.querySelector('#openings p').replaceChildren(...sites.flatMap(([text, href]) => [el('a', text, { href, target: '_blank', rel: 'noopener noreferrer' }), ' ']));
 }
 
-function statusText({ items, total, loading, needsKey, warning }, visible) {
+function statusText({ items, unloaded, loading, needsKey, warning }, visible) {
   if (loading) return `Loading ${state.view === 'volunteer' ? 'local groups' : state.view}…`;
   if (state.view === 'volunteer') {
     return items.length
@@ -383,8 +385,8 @@ function statusText({ items, total, loading, needsKey, warning }, visible) {
   if (needsKey) return 'Events, including limited-time ones, are not connected yet. Add a Skiddle key (festivals, exhibitions, club nights), a Ticketmaster key (big shows) or both. The README explains how.';
   if (!items.length) return `No ${state.view} found here. Try a larger distance${state.view === 'events' ? ' or more days' : ''}.`;
   const count = `${visible.length.toLocaleString()} ${state.view}`;
-  const capped = total > items.length ? ` (first ${items.length} of ${total.toLocaleString()} loaded)` : '';
-  return `${count}${capped} near ${state.area.name}${warning ? `. ${warning}` : ''}`;
+  const more = unloaded ? `. ${unloaded.toLocaleString()} later listings are not shown, so pick fewer days or a smaller distance to see everything` : '';
+  return `${count} near ${state.area.name}${more}${warning ? `. ${warning}` : ''}`;
 }
 
 function render() {
@@ -394,7 +396,7 @@ function render() {
     button.setAttribute('aria-pressed', button.dataset.view === state.view);
     if (button.dataset.view === 'plan') continue;
     const data = state[button.dataset.view];
-    button.querySelector('span').textContent = data.loading || data.needsKey || data.error ? '' : (data.total || data.items.length).toLocaleString();
+    button.querySelector('span').textContent = data.loading || data.needsKey || data.error ? '' : data.items.length.toLocaleString();
   }
   $('options').hidden = planning || state.view === 'volunteer';
   $('openings').hidden = state.view !== 'volunteer';

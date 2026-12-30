@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadSavedPlaces, mergeEvents, placesWithin, toEvent, toPlace, toSkiddleEvent, webUrl } from './sources.js';
+import { joinRepeats, joinRuns, loadSavedPlaces, mergeEvents, placesWithin, runsBetween, toEvent, toPlace, toSkiddleEvent, webUrl } from './sources.js';
 
 test('places use the centre of mapped buildings and drop unusable entries', () => {
   const place = toPlace({ type: 'way', id: 1, center: { lat: 51, lon: 0 }, tags: { name: 'X', amenity: 'nightclub' } });
@@ -67,4 +67,35 @@ test('saved places answer only searches they fully cover', async () => {
   assert.ok(soho.some(({ category }) => category === 'Clubs'));
   assert.equal(placesWithin(saved, { lat: 51.507, lon: 0.2, km: 10 }), null);
   assert.equal(placesWithin(saved, { lat: 48.857, lon: 2.352, km: 1 }), null);
+});
+
+test('daily entries for one exhibition become a run with a real end date', () => {
+  const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const entry = (offset) => toSkiddleEvent({ id: offset, EventCode: 'EXHIB', eventname: 'Private Lives', date: day(offset), venue: { name: 'Gallery' } });
+  const runs = joinRuns([3, 1, 2, 5].map(entry));
+  assert.equal(runs.length, 1);
+  const [now] = runsBetween(runs, day(1), day(7));
+  assert.deepEqual([now.date, now.endDate, now.limited], [day(1), day(5), true]);
+  assert.equal(runsBetween(runs, day(4), day(4)).length, 0); // closed that day
+  assert.equal(runsBetween(runs, day(5), day(5))[0].date, day(5));
+  const [single] = runsBetween(joinRuns([{ ...entry(-3), endDate: day(9) }]), day(0), day(0));
+  assert.equal(single.date, day(0));
+});
+
+test('ticket prices win over door prices and read cleanly', () => {
+  const price = (extra) => toSkiddleEvent({ id: 1, EventCode: 'CLUB', ...extra }).price.label;
+  assert.equal(price({ ticketPricing: { minPrice: 12.5 }, entryprice: '£20.00' }), '£12.50');
+  assert.equal(price({ entryprice: '£18.00' }), '£18');
+  assert.equal(price({ entryprice: '£0.00' }), 'Free');
+  assert.equal(price({}), 'about £20');
+});
+
+test('an end date is only claimed when it is known', () => {
+  const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const show = (offset, name = 'Show') => toSkiddleEvent({ id: offset, EventCode: 'THEATRE', eventname: name, date: day(offset), venue: { name: 'V' } });
+  const [repeat] = joinRepeats([show(1), show(2), show(3)]);
+  assert.deepEqual([repeat.dates.length, repeat.endDate, repeat.limited], [3, day(1), false]);
+  const [run] = joinRuns([show(1), show(2)]);
+  assert.equal(runsBetween([{ ...run, endUnknown: true }], day(1), day(1))[0].limited, false);
+  assert.equal(runsBetween([run], day(2), day(2))[0].limited, true); // its last day
 });
